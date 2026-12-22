@@ -1,0 +1,24 @@
+{
+  "models": {
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
+    "fable": "claude-fable-5-2"
+  },
+  "order": ["red", "bug", "finding", "maintenance", "feature"],
+  "types": {
+    "red":         { "model": "opus",   "effort": "medium", "budget_usd": 3 },
+    "bug":         { "model": "sonnet", "effort": "medium", "budget_usd": 2 },
+    "finding":     { "model": "sonnet", "effort": "medium", "budget_usd": 2 },
+    "maintenance": { "model": "sonnet", "effort": "medium", "budget_usd": 2 },
+    "feature":     { "model": "sonnet", "effort": "medium", "budget_usd": 3 }
+  },
+  "escalate": ["opus:medium", "opus:high", "opus:xhigh"],
+  "escalate_budget_usd": 4,
+  "roles": {
+    "review":  { "model": "opus",  "effort": "high",   "budget_usd": 2 },
+    "triage":  { "model": "haiku", "effort": "medium", "budget_usd": 0.25 },
+    "judge":   { "model": "haiku", "effort": "medium", "budget_usd": 0.25 },
+    "improve": { "model": "opus",  "effort": "high",   "budget_usd": 5 }
+  }
+}

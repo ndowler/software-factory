@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# factory: one command for the whole factory. Inside a registered repo the app is that repo; elsewhere name it.
+#
+#   factory init [path] [name]     plug a repo in: detects its commands, writes <repo>/.factory/config.env
+#   factory status                 every app: open, blocked and done items, inbox notes, what it is doing
+#   factory note [-a app] <text>   a plain-language request; triage turns it into a queue item on the next dispatch
+#   factory queue [app]            open the app's queue in $VISUAL/$EDITOR (or print its path)
+#   factory run [app]              one run now, in the app's own worktree (your checkout is never touched)
+#   factory dispatch [app ...]     intake, then a run for each app with work, apps in parallel (what schedules call)
+#   factory watch [minutes]        dispatch every N minutes (default 20) until Ctrl-C: a scheduler without cron
+#   factory resume [app]           clear a pause once you fixed its cause (a dirty worktree is saved, then reset)
+#   factory remove [app]           unplug an app: forgets the repo and drops its worktree; queue and runs stay
+#   factory nightly [app] | weekly [app] | report | test
+set -uo pipefail
+FACTORY=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+R=$FACTORY/runner
+. "$R/lib.sh"
+
+usage() { sed -n '2,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; }
+
+# main_root [dir]: the main checkout of the repo dir is in (also from inside a linked worktree), as `pwd -P` prints it.
+main_root() {
+  local p; p=$(git -C "${1:-.}" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+  [ -n "$p" ] && (cd "$p" && pwd -P)
+}
+
+current_app() {
+  local root f; root=$(main_root) || return 1
+  for f in "$DATA"/apps/*; do [ -f "$f" ] && [ "$(cat "$f")" = "$root" ] && { basename "$f"; return; }; done
+  return 1
+}
+
+app() {  # app [name]: the named app, else the repo we are in
+  local a=${1:-}
+  [ -n "$a" ] || a=$(current_app) || die "not inside a registered repo: pass an app name (factory status lists them), or run factory init here"
+  app_env "$a" >/dev/null || die "no app named '$a' (factory status lists them)"
+  echo "$a"
+}
+
+q() { local sq="'\''"; printf "'%s'" "${1//\'/$sq}"; }  # single-quoted for a sourced .env file
+
+# detect: sets d_setup, d_verify and d_tools for the project in the current directory. The verifier is the one
+# command that must exit 0 when the repo is green; every part of it is allowed exactly, with and without arguments.
+detect() {
+  local pm s; d_setup="" d_verify="" d_tools=""
+  if [ -f package.json ]; then
+    pm=npm d_setup="npm install --no-audit --no-fund"
+    [ -f package-lock.json ] && d_setup="npm ci --no-audit --no-fund"
+    [ -f pnpm-lock.yaml ] && pm=pnpm d_setup="pnpm install --frozen-lockfile"
+    [ -f yarn.lock ] && pm=yarn d_setup="yarn install --frozen-lockfile"
+    { [ -f bun.lockb ] || [ -f bun.lock ]; } && pm=bun d_setup="bun install"
+    # A script counts when present and not npm's "no test specified" placeholder.
+    has() { jq -e --arg s "$1" '(.scripts[$s] // "") as $v | $v != "" and ($v | test("no test specified") | not)' package.json >/dev/null 2>&1; }
+    if has verify; then d_verify="$pm run verify"
+    else
+      for s in lint typecheck check test; do has "$s" && d_verify="${d_verify:+$d_verify && }$pm run $s"; done
+      # No checks at all: a clean build is the least a change must keep.
+      [ -z "$d_verify" ] && has build && d_verify="$pm run build"
+    fi
+    d_tools="Bash($pm test);Bash($pm run *)"
+  elif [ -f uv.lock ]; then
+    d_setup="uv sync" d_verify="uv run pytest -q" d_tools="Bash(uv run *)"
+  elif [ -f pyproject.toml ] || [ -f setup.py ] || [ -f requirements.txt ]; then
+    d_verify="python -m pytest -q" d_tools="Bash(pytest *)"
+  elif [ -f Cargo.toml ]; then
+    d_verify="cargo test" d_tools="Bash(cargo build *);Bash(cargo check *);Bash(cargo fmt *);Bash(cargo clippy *)"
+  elif [ -f go.mod ]; then
+    d_verify="go vet ./... && go test ./..." d_tools="Bash(go build *);Bash(gofmt *)"
+  elif [ -f Makefile ] && grep -q '^test:' Makefile; then
+    d_verify="make test"
+  fi
+  while read -r s; do [ -n "$s" ] && d_tools="${d_tools:+$d_tools;}Bash($s);Bash($s *)"; done < <(sed 's/ && /\n/g' <<<"$d_verify")
+}
+
+cmd_init() {
+  local root name cfg excl gh base setup="" verify="" tools="" protect=".factory/" tests_dir=tests/ s note=""
+  local d_setup d_verify d_tools
+  root=$(main_root "${1:-.}") || die "${1:-.} is not inside a git repo"
+  name=$(printf '%s' "${2:-$(basename "$root")}" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '-')
+  if [ -f "$DATA/apps/$name" ] && [ "$(cat "$DATA/apps/$name")" != "$root" ]; then
+    die "the name '$name' is taken; pick another: factory init $root <name>"
+  fi
+  cfg=$root/.factory/config.env
+  if [ -f "$cfg" ]; then
+    echo "Keeping existing $cfg"
+  else
+    cd "$root" || die "cannot enter $root"
+    detect; setup=$d_setup verify=$d_verify tools=$d_tools
+    if [ -z "$verify" ]; then
+      # The app lives in subfolders (backend/, frontend/, app/): verify each from its own folder.
+      for s in */; do
+        s=${s%/}; case $s in node_modules|vendor|docs|dist|build|'*') continue ;; esac
+        cd "$root/$s" && detect; cd "$root" || die "cannot enter $root"
+        [ -n "$d_verify" ] || continue
+        verify="${verify:+$verify && }(cd $(q "$s") && $d_verify)"
+        [ -n "$d_setup" ] && setup="${setup:+$setup && }(cd $(q "$s") && $d_setup)"
+        tools="${tools:+$tools;}$d_tools"
+      done
+    fi
+    if [ -z "$verify" ]; then
+      # Last resort: every tracked source file must at least parse. Weak, so init says so.
+      git ls-files '*.js' '*.mjs' '*.cjs' | grep -q . && verify="git ls-files -z '*.js' '*.mjs' '*.cjs' | xargs -0 -r -n1 node --check"
+      git ls-files '*.py' | grep -q . && verify="${verify:+$verify && }git ls-files -z '*.py' | xargs -0 -r python -m py_compile"
+      git ls-files '*.sh' | grep -q . && verify="${verify:+$verify && }git ls-files -z '*.sh' | xargs -0 -r -n1 bash -n"
+      [ -n "$verify" ] && note="syntax check only; replace VERIFY with real tests when the repo has them"
+      [ -n "$(git ls-files | head -n1)" ] || note="the repo has no committed files yet; set VERIFY once it has code"
+    fi
+    if [ -f scripts/verify.sh ]; then
+      verify="bash scripts/verify.sh" protect="scripts/verify.sh $protect" note=""
+      tools="${tools:+$tools;}Bash(bash scripts/verify.sh);Bash(bash scripts/verify.sh *)"
+    fi
+    for s in tests/ test/ __tests__/ spec/; do [ -d "$s" ] && { tests_dir=$s; break; }; done
+    base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
+    [ -n "$base" ] || base=$(git branch --show-current); base=${base:-main}
+    gh=$(git remote get-url origin 2>/dev/null | sed -n 's#.*github\.com[:/]\([^/]*/[^/]*\)$#\1#p' | sed 's/\.git$//')
+    mkdir -p .factory
+    cat > "$cfg" <<EOF
+# factory config for this repo, read fresh by every run. \`factory init\` guessed these; fix anything wrong.
+# Agents can never change this directory (.factory/ is always a protected path).
+
+BASE_BRANCH=$(q "$base")
+# owner/name on GitHub: enables agent-ready issues, Dependabot intake and PUSH=1 pull requests. Empty = local only.
+GH_REPO=$(q "$gh")
+# Runs before each run in the factory worktree (install dependencies).
+SETUP=$(q "$setup")
+# The command that exits 0 only when the repo is green. Nothing counts as done unless it passes.
+VERIFY=$(q "$verify")
+# Optional: a script the agent runs with the item id to save proof (screenshots, output) to .loop/artifacts/<id>/.
+PROOF=''
+# Optional slow checks for the nightly job (end-to-end, fuzz, mutation).
+NIGHTLY=''
+# Any change to these fails the item; existing files under PROTECT_EXISTING may only be added to.
+PROTECT=$(q "$protect")
+PROTECT_EXISTING=$(q "$tests_dir")
+# Exactly what the agent may run. A trailing * matches any arguments.
+ALLOW_TOOLS=$(q "Read;Edit;Write;Grep;Glob${tools:+;$tools};Bash(git status);Bash(git diff *);Bash(git log *);Bash(git add *);Bash(git commit *);Bash(mkdir -p .loop/*)")
+MAX_ITERS=10
+MAX_ITEMS=10
+MAX_USD_RUN=15
+DAILY_USD_CAP=30
+AGENT_TIMEOUT=45m
+VERIFY_TIMEOUT=15m
+# Local hours when scheduled runs may start, e.g. 1-7. Empty = any time.
+RUN_HOURS=''
+# 1 = push each run's branch and open a PR (needs GH_REPO). 0 = the branch stays local for you to review.
+PUSH=0
+EOF
+  fi
+  # Agents save proof under .loop/; keep it out of git without touching the repo's own .gitignore.
+  excl=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/info/exclude
+  mkdir -p "$(dirname "$excl")"
+  grep -qxF '.loop/' "$excl" 2>/dev/null || echo '.loop/' >> "$excl"
+  mkdir -p "$DATA/apps"; echo "$root" > "$DATA/apps/$name"
+  echo "Plugged in '$name' ($root)"
+  echo "  config:   $cfg"
+  ( set -a; . "$cfg"
+    echo "  verifier: ${VERIFY:-NOT SET: edit VERIFY in the config before the first run}"
+    [ -z "$note" ] || echo "            ($note)"
+    echo "  base:     $BASE_BRANCH${GH_REPO:+   github: $GH_REPO}" )
+  [ -f "$root/CLAUDE.md" ] || echo "  tip: add a CLAUDE.md with the repo's rules; every agent reads it"
+  echo "Next: factory note \"what you want done\"   then   factory dispatch $name   (or factory watch)"
+}
+
+cnt() { [ -f "$2" ] || { echo 0; return; }; grep -c "$1" "$2"; }
+notes() { [ -f "$1" ] || { echo 0; return; }; awk -v RS= 'END { print NR }' "$1"; }  # blank-line separated
+
+cmd_status() {
+  local a q pid st
+  printf '%-20s %5s %5s %5s %5s  %s\n' APP OPEN BLOCK DONE INBOX STATE
+  for a in $(app_list); do
+    q=$DATA/queue/$a.md
+    if [ -d "$DATA/locks/$a" ] && pid=$(cat "$DATA/locks/$a/pid" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; then st=running
+    elif [ -f "$DATA/paused/$a" ]; then st="paused: $(cat "$DATA/paused/$a") (factory resume $a)"
+    elif [ -f "$DATA/pending/$a" ]; then st="review branch $(cat "$DATA/pending/$a")"
+    else st=idle; fi
+    printf '%-20s %5s %5s %5s %5s  %s\n' "$a" \
+      "$(cnt '^- \[ \] ' "$q")" "$(cnt '^- \[!\] ' "$q")" "$(cnt '^- \[x\] ' "$q")" "$(notes "$DATA/inbox/$a.md")" "$st"
+  done
+  [ -s "$DATA/needs-human.md" ] && echo "Questions waiting for you: $DATA/needs-human.md"
+  return 0
+}
+
+cmd_note() {
+  local a=""
+  [ "${1:-}" = -a ] && { a=${2:?-a needs an app name}; shift 2; }
+  a=$(app "$a") || exit 2
+  local text="$*"; [ -n "$text" ] || text=$(cat)
+  [ -n "${text// }" ] || die "empty note"
+  mkdir -p "$DATA/inbox"; printf '%s\n\n' "$text" >> "$DATA/inbox/$a.md"
+  echo "Noted for $a. Triage runs on the next dispatch (factory dispatch $a to do it now)."
+}
+
+cmd_resume() {
+  load_repo "$(app "${1:-}")" || exit 2
+  if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 && [ -n "$(git -C "$WT" status --porcelain)" ]; then
+    local p; p=$DATA/runs/resume-$(date +%Y%m%d-%H%M%S)-$REPO.patch
+    git -C "$WT" add -A && git -C "$WT" diff --cached > "$p" && git -C "$WT" reset -q --hard && git -C "$WT" clean -fdq
+    echo "Saved the worktree's leftover changes to $p and reset it"
+  fi
+  rm -f "$DATA/paused/$REPO"; echo "$REPO resumed"
+}
+
+cmd_remove() {
+  local a; a=$(app "${1:-}") || exit 2
+  [ -f "$DATA/apps/$a" ] || die "$a is configured in $FACTORY/repos/$a.env; delete that file to remove it"
+  git -C "$(cat "$DATA/apps/$a")" worktree remove --force "$DATA/worktrees/$a" 2>/dev/null
+  rm -f "$DATA/apps/$a"
+  echo "Unplugged $a. Its queue and run records stay in $DATA; factory init in the repo plugs it back in."
+}
+
+cmd_watch() {
+  local min=${1:-20}
+  echo "Dispatching every $min minutes; log in $DATA/dispatch.log. Ctrl-C stops scheduling; runs already started finish on their own."
+  mkdir -p "$DATA"
+  while :; do
+    echo "--- $(date '+%F %T')"
+    # Not waited on: a long run on one app holds only that app's lock, and the next tick still serves the others.
+    "$R/dispatch.sh" 2>&1 | tee -a "$DATA/dispatch.log" &
+    sleep $((min * 60))
+  done
+}
+
+cmd=${1:-help}; shift || true
+case $cmd in
+  init)          cmd_init "$@" ;;
+  status|ls)     cmd_status ;;
+  note|add)      cmd_note "$@" ;;
+  queue)         f=$DATA/queue/$(app "${1:-}").md || exit 2; mkdir -p "$DATA/queue"; touch "$f"
+                 if [ -n "${VISUAL:-${EDITOR:-}}" ]; then exec ${VISUAL:-$EDITOR} "$f"; else echo "$f"; echo "Item format: $FACTORY/prompts/ITEM_TEMPLATE.md"; fi ;;
+  run)           a=$(app "${1:-}") || exit 2; exec "$R/run.sh" "$a" ;;
+  dispatch)      exec "$R/dispatch.sh" "$@" ;;
+  watch)         cmd_watch "$@" ;;
+  resume)        cmd_resume "$@" ;;
+  remove)        cmd_remove "$@" ;;
+  nightly)       a=$(app "${1:-}") || exit 2; exec "$R/nightly.sh" "$a" ;;
+  weekly)        a=$(app "${1:-}") || exit 2; exec "$R/weekly-items.sh" "$a" ;;
+  report)        exec "$FACTORY/reports/weekly.sh" "$@" ;;
+  test)          exec bash "$FACTORY/tests/test.sh" ;;
+  help|-h|--help) usage ;;
+  *)             usage >&2; exit 2 ;;
+esac

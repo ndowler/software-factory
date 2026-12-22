@@ -1,0 +1,21 @@
+# Linux schedule. Install on the factory host with: crontab cron/crontab  (adjust paths first)
+# Windows: run `factory watch` in a terminal, or see README "Schedule it" for Task Scheduler.
+SHELL=/bin/bash
+PATH=/usr/local/bin:/usr/bin:/bin
+FACTORY=/home/factory/factory
+FACTORY_DATA=/home/factory/factory-data
+FACTORY_CODE=/home/factory/code
+FACTORY_AUTH_ENV=/home/factory/.factory-auth.env
+# NOTIFY_CMD reads the message on stdin, e.g. a curl to a chat webhook.
+NOTIFY_CMD=cat >> /home/factory/factory-data/notify-outbox.txt
+
+# Dispatcher: every 20 minutes, every app in parallel. Each app has its own lock, so a busy app is skipped
+# while the others still get served.
+*/20 * * * *  $FACTORY/bin/factory dispatch >> $FACTORY_DATA/dispatch.log 2>&1
+# Nightly slow checks, red-branch detection: one line per app (each waits up to an hour for that app's lock).
+30 0 * * *    $FACTORY/bin/factory nightly personalwebsite >> $FACTORY_DATA/nightly.log 2>&1
+# Weekly upkeep items (Saturday, one line per app) and report (Monday morning).
+0 0 * * 6     $FACTORY/bin/factory weekly personalwebsite >> $FACTORY_DATA/dispatch.log 2>&1
+0 8 * * 1     $FACTORY/bin/factory report >> $FACTORY_DATA/dispatch.log 2>&1
+# Phase 8, after Phase 7's benchmark exists. Uncomment to enable.
+# 0 2 * * 1   flock -w 3600 /tmp/factory-improve.lock $FACTORY/runner/improve.sh >> $FACTORY_DATA/improve.log 2>&1

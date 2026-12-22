@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Rewrites one raw input (issue, inbox note, failing check) into a queue item, or files it as needs-human.
+#   triage.sh <repo> <source-label> <raw-file> [forced-type]
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+load_repo "$1"
+src=$2 raw=$3 forced=${4:-}
+read -r model effort budget <<<"$(role_route triage)"
+p=$(mktemp)
+{ cat "$FACTORY/prompts/TRIAGE.md"; printf '\n## Source: %s\n\n' "$src"; cat "$raw"; } > "$p"
+cd "$REPO_DIR"
+out=$(SCHEMA_FILE=$FACTORY/schemas/triage.json SYSTEM_FILE=$REPO_DIR/CLAUDE.md "$here/agent.sh" read "$model" "$effort" "$budget" "$p") || {
+  rm -f "$p"; echo "triage failed for $src" >&2; exit 1; }
+rm -f "$p"
+cost=$(jq -r '.total_cost_usd // 0' <<<"$out")
+log_row --arg ts "$(date -Is)" --arg repo "$REPO" --arg src "$src" --argjson cost "$cost" \
+  --arg decision "$(jq -r '.structured_output.decision // "error"' <<<"$out")" \
+  '{kind: "triage", ts: $ts, repo: $repo, source: $src, decision: $decision, cost_usd: $cost}'
+item=$(jq -c --arg t "$forced" '.structured_output | if $t != "" then .type = $t else . end
+  | if .decision == "item" and ((.title // "") == "" or (.scope // "") == "" or (.done_when // "") == "")
+    then .decision = "needs-human" | .reason = "triage left title, scope or done_when empty: \(.reason)" else . end' <<<"$out")
+case $(jq -r .decision <<<"$item") in
+  item)
+    id=$(append_item "$(jq -c --arg src "$src" '. + {from: $src}' <<<"$item")")
+    echo "queued $id from $src" ;;
+  needs-human)
+    { printf '## %s (%s)\n\n%s\n\n' "$src" "$(date +%F)" "$(jq -r .reason <<<"$item")"; sed 's/^/> /' "$raw"; echo; } >> "$DATA/needs-human.md"
+    notify "$REPO: $src needs a decision: $(jq -r .reason <<<"$item")"
+    echo "needs-human: $src" ;;
+  *) echo "triage returned no decision for $src" >&2; exit 1 ;;
+esac

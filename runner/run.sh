@@ -1,0 +1,249 @@
+#!/usr/bin/env bash
+# One factory run on one repo: a fresh agent per item, the verifier decides "done", every exit has a name.
+#   run.sh <app>      config: repos/<app>.env or the repo's .factory/config.env; works in $FACTORY_DATA/worktrees/<app>
+#                     commits go on branch factory/<run-id>, which your checkout sees too
+# Stop reasons: SUCCESS ITEM_CAP NO_WORK | INTERRUPTED NO_PROGRESS BLOCKED GUARD_PROTECTED GUARD_SCOPE BUDGET_USD
+#               | AGENT_ERROR PERMISSION_DENIED VERIFY_TIMEOUT MAX_ITERS DIRTY_TREE GIT_ERROR SETUP_ERROR (these pause the repo)
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+load_repo "${1:?usage: run.sh <repo-name>}"
+
+MAX_ITERS=${MAX_ITERS:-20}; MAX_ITEMS=${MAX_ITEMS:-10}; MAX_USD_RUN=${MAX_USD_RUN:-20}
+DAILY_USD_CAP=${DAILY_USD_CAP:-30}; VERIFY_TIMEOUT=${VERIFY_TIMEOUT:-15m}; PUSH=${PUSH:-0}
+PROTECT="${PROTECT:-$VERIFY} .factory/"; PROTECT_EXISTING=${PROTECT_EXISTING:-tests/}
+lock_app || { echo "$REPO: another run holds $DATA/locks/$REPO"; exit 0; }
+
+RUN=$(date +%Y%m%d-%H%M%S)-$REPO
+RUN_DIR=$DATA/runs/$RUN
+mkdir -p "$RUN_DIR"
+exec > >(tee -a "$RUN_DIR/run.log") 2>&1
+
+spent=0 iters=0 done_items=0 stalls=0 in_item=0 base_sha="" cur_id="" t_run=$SECONDS
+
+record_item() {
+  in_item=0
+  log_row --arg ts "$(date -Is)" --arg run "$RUN" --arg repo "$REPO" --arg item "$cur_id" --arg type "$type" \
+    --arg title "$title" --arg model "$model" --arg effort "$effort" --arg outcome "$1" \
+    --argjson attempts "$attempts" --argjson impl "$item_impl" --argjson verify "$item_verify" \
+    --argjson dur "$((SECONDS - t_item))" --argjson verify_s "$verify_s" --arg verify_ok "$verify_ok" \
+    --arg review "$verdict" --arg fixes "$fixes" --arg sessions "$sessions" \
+    '{kind: "item", ts: $ts, run: $run, repo: $repo, item: $item, type: $type, title: $title, model: $model,
+      effort: $effort, outcome: $outcome, attempts: $attempts, impl_cost_usd: $impl, verify_cost_usd: $verify,
+      cost_usd: ($impl + $verify), duration_s: $dur, verify_s: $verify_s, verify_ok: ($verify_ok == "1"),
+      review: $review, fixes: $fixes, sessions: ($sessions | split(" ") | map(select(. != "")))}'
+}
+
+discard_to() { git diff "$1" > "$2" 2>/dev/null; git reset -q --hard "$1"; git clean -fdq; }
+
+open_pr() {
+  git push -q -u origin "$BRANCH" || return 1
+  local body
+  body=$(jq -rs --arg run "$RUN" '
+    map(select(.kind == "item" and .run == $run)) |
+    "| Item | Outcome | Model | Review | Cost |\n|---|---|---|---|---|\n" +
+    (map("| `\(.item)` \(.title) | \(.outcome) | \(.model)/\(.effort) | \(.review) | $\(.cost_usd) |") | join("\n"))' "$DATA/runs.jsonl")
+  body="Factory run \`$RUN\`, stop reason \`$1\`.
+
+$body
+
+Review the artifacts first: \`$RUN_DIR/items/<item>/artifacts/\`, then the diff.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+  gh pr create -R "$GH_REPO" --base "$BASE_BRANCH" --head "$BRANCH" --title "factory: $RUN ($done_items items)" --body "$body"
+}
+
+finish() {
+  local stop=$1 commits=0
+  # Never leave a half-done item on the branch.
+  [ "$in_item" = 1 ] && { discard_to "$item_start" "$ITEM_DIR/abandoned.patch"; record_item aborted; }
+  if [ -n "$base_sha" ]; then
+    commits=$(git rev-list --count "$base_sha..HEAD")
+    if [ "$commits" -gt 0 ]; then
+      echo "$BRANCH" > "$DATA/pending/$REPO"
+      [ "$PUSH" = 1 ] && { open_pr "$stop" || notify "$REPO $RUN: push or PR failed"; }
+    fi
+    # Detached, so the factory worktree never holds a branch you want to check out yourself.
+    git checkout -q --detach "$start"
+    [ "$commits" -gt 0 ] || git branch -q -D "$BRANCH"
+  fi
+  log_row --arg ts "$(date -Is)" --arg run "$RUN" --arg repo "$REPO" --arg stop "$stop" --arg branch "${BRANCH:-}" \
+    --argjson iters "$iters" --argjson items "$done_items" --argjson commits "$commits" \
+    --argjson cost "$spent" --argjson dur "$((SECONDS - t_run))" \
+    '{kind: "run", ts: $ts, run: $run, repo: $repo, stop: $stop, iterations: $iters, items_done: $items,
+      commits: $commits, cost_usd: $cost, duration_s: $dur, branch: $branch}'
+  echo "STOP_REASON=$stop run=$RUN iterations=$iters items_done=$done_items spent_usd=$spent open=$(open_count)"
+  case $stop in
+    SUCCESS|ITEM_CAP|NO_WORK) exit 0 ;;
+    AGENT_ERROR|PERMISSION_DENIED|VERIFY_TIMEOUT|MAX_ITERS|DIRTY_TREE|GIT_ERROR|SETUP_ERROR)
+      echo "$RUN $stop" > "$DATA/paused/$REPO"
+      notify "$REPO paused: $stop in run $RUN. Fix, then: factory resume $REPO. Log: $RUN_DIR/run.log" ;;
+    *) notify "$REPO run $RUN stopped: $stop. Log: $RUN_DIR/run.log" ;;
+  esac
+  exit 1
+}
+
+# Ctrl-C or kill: drop the unfinished item and stop like any other named failure.
+trap 'finish INTERRUPTED' INT TERM
+
+cd "$REPO_DIR" || die "no repo at $REPO_DIR"
+[ "$(open_count)" -gt 0 ] || finish NO_WORK
+if git remote get-url origin >/dev/null 2>&1; then
+  git fetch -q origin "$BASE_BRANCH" || finish GIT_ERROR
+  start=origin/$BASE_BRANCH
+else
+  start=$BASE_BRANCH
+fi
+# Runs happen in the app's own worktree under $DATA, so your checkout (and its uncommitted work) is never touched.
+if ! git -C "$WT" rev-parse --git-dir >/dev/null 2>&1; then
+  git worktree prune; rm -rf "$WT"
+  git worktree add -q --detach "$WT" "$start" || finish GIT_ERROR
+fi
+cd "$WT" || finish GIT_ERROR
+[ -z "$(git status --porcelain)" ] || finish DIRTY_TREE
+BRANCH=factory/$RUN
+git checkout -q -b "$BRANCH" "$start" || finish GIT_ERROR
+base_sha=$(git rev-parse HEAD)
+if [ -n "${SETUP:-}" ]; then bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 || finish SETUP_ERROR; fi
+cap=$(awk -v r="$MAX_USD_RUN" -v d="$DAILY_USD_CAP" -v s="$(spent_today)" 'BEGIN { l = d - s; printf "%.2f", (r < l) ? r : l }')
+ge 0 "$cap" && finish BUDGET_USD
+echo "=== run $RUN on $BRANCH from $start, budget \$$cap, $(open_count) open"
+
+while :; do
+  [ "$iters" -ge "$MAX_ITERS" ] && finish MAX_ITERS
+  line=$(next_item)
+  [ -n "$line" ] || finish SUCCESS
+  block=$(item_block "$line")
+  id=$(item_id <<<"$block")
+
+  if [ "$id" != "$cur_id" ]; then
+    cur_id=$id in_item=1 t_item=$SECONDS attempts=0 item_impl=0 item_verify=0 sessions="" verdict="" verify_ok="" verify_s=0
+    item_start=$(git rev-parse HEAD)
+    title=$(item_title <<<"$block"); type=$(field type <<<"$block"); type=${type:-feature}
+    scope=$(field scope <<<"$block"); fixes=$(field fixes <<<"$block"); tag=$(field model <<<"$block")
+    read -r model effort budget <<<"$(route "$type")"
+    [ -n "$tag" ] && model=$tag
+    ITEM_DIR=$RUN_DIR/items/$id
+    mkdir -p "$ITEM_DIR"; printf '%s\n' "$block" > "$ITEM_DIR/item.md"
+    rm -rf ".loop/artifacts/$id"
+    if [ -z "$scope" ]; then
+      set_state "$line" '!' "blocked: no Scope: line, so the scope guard cannot run ($RUN)"
+      record_item blocked; finish BLOCKED
+    fi
+  fi
+
+  iters=$((iters + 1)) attempts=$((attempts + 1))
+  before=$(git rev-parse HEAD)
+  prompt=$ITEM_DIR/prompt-$attempts.md
+  { cat "$FACTORY/prompts/PROMPT.md"
+    printf '\nVerifier: %s\nProof driver: %s %s [route ...]\n' "$VERIFY" "${PROOF:-none; write a short proof note with the Write tool to .loop/artifacts/}" "$id"
+    printf '\nAllowed tools and shell commands (a trailing * matches any arguments):\n'; tr ';' '\n' <<<"$ALLOW_TOOLS" | sed 's/^/- /'
+    printf '\n## Item %s\n\n%s\n' "$id" "$block"
+    if [ -f "$ITEM_DIR/failure.txt" ]; then printf '\n## Previous attempt failed\n\n'; cat "$ITEM_DIR/failure.txt"; fi
+  } > "$prompt"
+  echo "=== [$iters] $id ($model/$effort, \$$budget) $title"
+  rm -f .loop/BLOCKED
+  allow_fable=0
+  [[ $model == fable || $model == claude-fable-* ]] && allow_fable=1
+
+  rc=0
+  out=$(ALLOW_FABLE=$allow_fable SYSTEM_FILE=$PWD/CLAUDE.md "$here/agent.sh" impl "$model" "$effort" "$budget" "$prompt") || rc=$?
+  printf '%s\n' "$out" > "$ITEM_DIR/agent-$attempts.json"
+  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
+  is_err=$(jq -r '.is_error // false' <<<"$out" 2>/dev/null) || is_err=true
+  denials=$(jq -r '(.permission_denials // []) | length' <<<"$out" 2>/dev/null) || denials=0
+  subtype=$(jq -r '.subtype // ""' <<<"$out" 2>/dev/null) || subtype=""
+  sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
+  spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
+  echo "    rc=$rc is_error=$is_err subtype=$subtype denials=$denials cost=$cost"
+
+  # Hitting the item's dollar, turn or clock cap is a failed attempt (escalate), not a broken agent.
+  capped=0
+  [[ $subtype == error_max* || $rc -eq 124 ]] && capped=1
+  if [ "$capped" = 0 ]; then
+    { [ "$rc" -eq 0 ] && [ "$is_err" = false ]; } || finish AGENT_ERROR
+  fi
+  [ "$denials" -eq 0 ] || finish PERMISSION_DENIED
+
+  if [ -f .loop/BLOCKED ]; then
+    reason=$(head -c 300 .loop/BLOCKED | tr '\r\n' '  ')
+    set_state "$line" '!' "blocked: $reason ($RUN)"
+    discard_to "$item_start" "$ITEM_DIR/blocked.patch"
+    record_item blocked; finish BLOCKED
+  fi
+
+  # Guards: compare against the item's start, so tests added by an earlier attempt of this item stay editable.
+  changed=$( { git diff --name-only "$item_start"; git ls-files --others --exclude-standard; } | sort -u)
+  # shellcheck disable=SC2086  # PROTECT holds space-separated pathspecs
+  prot=$( { git diff --name-only "$item_start" -- $PROTECT; git diff --name-only --diff-filter=MDR "$item_start" -- $PROTECT_EXISTING; } | sort -u)
+  if [ -n "$prot" ]; then
+    set_state "$line" '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
+    discard_to "$item_start" "$ITEM_DIR/guard.patch"
+    record_item guard; finish GUARD_PROTECTED
+  fi
+  # shortcut: paths are split on whitespace; a repo with spaces in file names needs a NUL-separated loop.
+  outside=""
+  for f in $changed; do
+    ok=0
+    [ "$f" = notes.md ] && ok=1
+    for s in $(sed 's/[Dd]o not.*//; s/[,;]/ /g' <<<"$scope"); do
+      [[ $s == */* || $s == *.* ]] || continue
+      s=${s%.}
+      [[ $f == "$s"* ]] && ok=1
+    done
+    [ "$ok" = 1 ] || outside="$outside $f"
+  done
+  if [ -n "$outside" ]; then
+    set_state "$line" '!' "failed: changed paths outside Scope:$outside ($RUN)"
+    discard_to "$item_start" "$ITEM_DIR/guard.patch"
+    record_item guard; finish GUARD_SCOPE
+  fi
+
+  # Only committed work counts; anything left uncommitted is saved and dropped.
+  if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
+  if [ "$(git rev-parse HEAD)" != "$before" ]; then committed=1 stalls=0; else committed=0 stalls=$((stalls + 1)); fi
+
+  t_v=$SECONDS vrc=0
+  timeout "$VERIFY_TIMEOUT" bash -c "$VERIFY" > "$ITEM_DIR/verify-$attempts.log" 2>&1 || vrc=$?
+  verify_s=$((SECONDS - t_v))
+  [ "$vrc" -eq 124 ] && finish VERIFY_TIMEOUT
+  proof_ok=0
+  [ -d ".loop/artifacts/$id" ] && [ -n "$(ls -A ".loop/artifacts/$id")" ] && proof_ok=1
+  echo "    committed=$committed verify_rc=$vrc (${verify_s}s) proof=$proof_ok"
+
+  if [ "$committed" = 1 ] && [ "$vrc" = 0 ] && [ "$proof_ok" = 1 ] && [ "$capped" = 0 ]; then
+    verify_ok=1
+    git diff "$item_start" HEAD > "$ITEM_DIR/diff.patch"
+    cp "$ITEM_DIR/verify-$attempts.log" ".loop/artifacts/$id/verify.log"
+    cp -r ".loop/artifacts/$id" "$ITEM_DIR/artifacts"
+    "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err"
+    rcost=$(jq -r '.total_cost_usd // 0' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=0
+    verdict=$(jq -r '.structured_output.verdict // "error"' "$ITEM_DIR/review.json" 2>/dev/null) || verdict=error
+    spent=$(add "$spent" "${rcost:-0}"); item_verify=$(add "$item_verify" "${rcost:-0}")
+    jq -c --arg from "review of $id" '.structured_output.findings[]? | . + {type: "finding", from: $from}' "$ITEM_DIR/review.json" 2>/dev/null |
+      while read -r finding; do append_item "$finding" > /dev/null; done
+    if [ "${JUDGES:-0}" = 1 ]; then
+      jcost=$("$here/judge.sh" "$ITEM_DIR" "$id" "$item_start") || jcost=0
+      spent=$(add "$spent" "${jcost:-0}"); item_verify=$(add "$item_verify" "${jcost:-0}")
+    fi
+    echo "    review=$verdict"
+    set_state "$line" x "done in $RUN, review $verdict"
+    record_item done
+    done_items=$((done_items + 1)) cur_id=""
+    [ "$done_items" -ge "$MAX_ITEMS" ] && finish ITEM_CAP
+  else
+    { [ "$committed" = 1 ] || echo "You made no commit."
+      [ "$proof_ok" = 1 ] || echo "No proof in .loop/artifacts/$id/. Run the proof driver with item id $id."
+      [ "$capped" = 0 ] || echo "The attempt hit its budget, turn or time cap ($subtype rc=$rc). Explore less; go straight to the change."
+      if [ "$vrc" != 0 ]; then echo "The verifier failed (exit $vrc). Last 150 lines:"; tail -n 150 "$ITEM_DIR/verify-$attempts.log"; fi
+    } > "$ITEM_DIR/failure.txt"
+    nxt=$(next_rung "$model:$effort")
+    if [ -z "$nxt" ] || [ "$stalls" -ge 2 ]; then
+      set_state "$line" '!' "failed after $attempts attempts in $RUN; see $ITEM_DIR/failure.txt"
+      discard_to "$item_start" "$ITEM_DIR/failed.patch"
+      record_item failed; finish NO_PROGRESS
+    fi
+    model=${nxt%%:*} effort=${nxt#*:} budget=$(jq -r .escalate_budget_usd "$ROUTING")
+  fi
+  ge "$spent" "$cap" && finish BUDGET_USD
+done

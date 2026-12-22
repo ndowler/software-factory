@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Phase 6: run every judge in judges/*.md over one finished item; append to scores.jsonl; print total cost.
+#   judge.sh <item-dir> <item-id> <base-sha>     run inside the repo
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+dir=$1 id=$2 base=$3
+run=$(basename "$(dirname "$(dirname "$dir")")")
+read -r model effort budget <<<"$(role_route judge)"
+total=0
+for j in "$FACTORY"/judges/*.md; do
+  name=$(basename "$j" .md)
+  { cat "$j"
+    printf '\n## Item %s\n\n' "$id"; cat "$dir/item.md"
+    printf '\n## Artifacts (under .loop/artifacts/%s/)\n\n' "$id"; ls -1 ".loop/artifacts/$id" 2>/dev/null | sed 's/^/- /'
+    printf '\n## Diff\n\n```diff\n'; git diff "$base" HEAD | head -c 150000; printf '\n```\n'
+  } > "$dir/judge-$name-prompt.md"
+  out=$(SCHEMA_FILE=$FACTORY/schemas/judge.json "$here/agent.sh" read "$model" "$effort" "$budget" "$dir/judge-$name-prompt.md") || true
+  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
+  total=$(add "$total" "${cost:-0}")
+  jq -c --arg ts "$(date -Is)" --arg run "$run" --arg item "$id" --arg judge "$name" --arg model "$model" \
+    '{ts: $ts, run: $run, item: $item, judge: $judge, model: $model, flag: .structured_output.flag,
+      reason: .structured_output.reason, cost_usd: (.total_cost_usd // 0)}' <<<"$out" >> "$DATA/scores.jsonl" 2>/dev/null ||
+    echo "{\"ts\":\"$(date -Is)\",\"run\":\"$run\",\"item\":\"$id\",\"judge\":\"$name\",\"flag\":null,\"reason\":\"judge returned no JSON\"}" >> "$DATA/scores.jsonl"
+done
+echo "$total"

@@ -1,0 +1,154 @@
+# Shared helpers, sourced by the runner scripts. Queue format: prompts/ITEM_TEMPLATE.md.
+# Item states: "- [ ]" open, "- [x]" done, "- [!]" blocked or failed (a person reopens it).
+
+FACTORY=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ROUTING=$FACTORY/routing.json
+# Machine-wide settings (FACTORY_DATA, FACTORY_AUTH, NOTIFY_CMD, ...) without exporting env vars by hand.
+if [ -f "$FACTORY/factory.local.env" ]; then set -a; . "$FACTORY/factory.local.env"; set +a; fi
+DATA=${FACTORY_DATA:-$HOME/factory-data}
+
+die() { echo "factory: $*" >&2; exit 2; }
+
+# An app is a repo registered with `factory init` ($DATA/apps/<name> holds its path; the repo carries its own
+# .factory/config.env), or repos/<name>.env in this repo. A registered repo wins, so plugging in a repo on this
+# machine overrides a repos/ entry written for another host.
+app_list() { { ls "$FACTORY/repos" 2>/dev/null | sed -n 's/\.env$//p'; ls "$DATA/apps" 2>/dev/null; } | sort -u; }
+app_env() {
+  if [ -f "$DATA/apps/$1" ]; then echo "$(cat "$DATA/apps/$1")/.factory/config.env"
+  elif [ -f "$FACTORY/repos/$1.env" ]; then echo "$FACTORY/repos/$1.env"
+  else return 1; fi
+}
+
+# load_repo <name>: sources the app's config and sets REPO, QUEUE, WT and the per-app data paths.
+load_repo() {
+  REPO=$1
+  local env; env=$(app_env "$REPO") || die "no app named '$REPO' (factory init inside the repo registers it)"
+  [ -f "$env" ] || die "no $env"
+  [ -f "$DATA/apps/$REPO" ] && REPO_DIR=$(cat "$DATA/apps/$REPO")
+  set -a; . "$env"; set +a
+  : "${REPO_DIR:?REPO_DIR missing in $env}" "${BASE_BRANCH:?BASE_BRANCH missing in $env}" \
+    "${VERIFY:?VERIFY missing in $env: set the command that exits 0 when the repo is green}" "${ALLOW_TOOLS:?ALLOW_TOOLS missing in $env}"
+  QUEUE=$DATA/queue/$REPO.md
+  WT=$DATA/worktrees/$REPO
+  mkdir -p "$DATA/queue" "$DATA/runs" "$DATA/inbox" "$DATA/seen" "$DATA/pending" "$DATA/paused" "$DATA/locks"
+  touch "$QUEUE" "$DATA/seen/$REPO.txt"
+}
+
+# lock_app [wait-seconds]: one process per app at a time, so apps run in parallel but never twice.
+# mkdir is atomic everywhere (flock is missing on Git for Windows); a lock whose pid is gone is stale.
+lock_app() {
+  [ "${FACTORY_LOCK_HELD:-}" = "$REPO" ] && return 0
+  local d=$DATA/locks/$REPO waited=0
+  until mkdir "$d" 2>/dev/null; do
+    if ! kill -0 "$(cat "$d/pid" 2>/dev/null)" 2>/dev/null; then sleep 1; kill -0 "$(cat "$d/pid" 2>/dev/null)" 2>/dev/null || rm -rf "$d"; continue; fi
+    [ "$waited" -ge "${1:-0}" ] && return 1
+    sleep 10; waited=$((waited + 10))
+  done
+  echo "$BASHPID" > "$d/pid"
+  export FACTORY_LOCK_HELD=$REPO
+  trap 'rm -rf "$DATA/locks/$REPO"' EXIT
+}
+
+# next_item: line number of the open item to work on next: by type rank (routing.json "order"), then file order.
+next_item() {
+  awk -v order="$(jq -r '.order | join(" ")' "$ROUTING")" '
+    BEGIN { n = split(order, o, " "); for (k = 1; k <= n; k++) rank[o[k]] = k }
+    function flush() { if (hl) { r = (t in rank) ? rank[t] : n + 1; if (!best || r < br) { best = hl; br = r } } hl = 0; t = "" }
+    /^- \[ \] / { flush(); hl = NR; next }
+    /^[^ \t]/   { flush(); next }
+    hl && tolower($0) ~ /^ +- *type: */ { v = $0; sub(/^ +- *[Tt]ype: */, "", v); gsub(/[ \t\r]+$/, "", v); t = tolower(v) }
+    END { flush(); print best }' "$QUEUE"
+}
+
+open_count() { grep -c '^- \[ \] ' "$QUEUE" || true; }
+
+# item_block <line>: the item header plus its indented lines.
+item_block() { awk -v s="$1" 'NR == s { print; next } NR > s { if (/^[ \t]/ || /^$/) print; else exit }' "$QUEUE"; }
+
+# field <key> < block: value of the first "  - key: value" line, case-insensitive.
+field() { sed -n "s/^ *- *$1: *//Ip" | head -n1 | tr -d '\r' | sed 's/ *$//'; }
+
+item_title() { head -n1 | sed 's/^- \[.\] //' | tr -d '\r'; }
+
+# item_id < block: the "id:" field, else a hash of the title.
+item_id() {
+  local b id; b=$(cat)
+  id=$(field id <<<"$b")
+  # The id becomes a path that run.sh deletes, so anything but a plain name falls back to the hash.
+  [[ $id =~ ^[A-Za-z0-9_-]+$ ]] && { echo "$id"; return; }
+  item_title <<<"$b" | sha1sum | cut -c1-8
+}
+
+# set_state <line> <x|!> <note>: flips an open item and records why under its header. The note goes through the
+# environment because awk -v would turn a literal "\n" from an agent into a real line.
+set_state() {
+  local tmp; tmp=$(mktemp)
+  NOTE=$3 awk -v l="$1" -v c="$2" 'NR == l { sub(/^- \[ \]/, "- [" c "]"); print; print "  - result: " ENVIRON["NOTE"]; next } 1' "$QUEUE" > "$tmp" && cat "$tmp" > "$QUEUE"
+  rm -f "$tmp"
+}
+
+new_id() { printf '%s' "$*$RANDOM$(date +%s%N)" | sha1sum | cut -c1-8; }
+
+# append_item <json>: renders a triage or review item object into the queue (fields: title, type, scope,
+# done_when, proof, test, context, ambiguous, from). The script writes the format, so it never drifts.
+append_item() {
+  local id; id=$(new_id "$1")
+  # Field text can come from an untrusted issue: a newline in it could forge an "- id:" or "- model:" line.
+  jq -r --arg id "$id" 'map_values(if type == "string" then gsub("[\\r\\n]+"; " ") else . end) |
+    "- [ ] \(.title)",
+    "  - id: \($id)",
+    "  - type: \(.type // "feature")",
+    "  - Scope: \(.scope)",
+    (if .context then "  - Context: \(.context)" else empty end),
+    "  - Done when: \(.done_when)",
+    "  - Proof: \(.proof // "the verifier output")",
+    (if .test then "  - Test: \(.test)" else empty end),
+    (if .ambiguous then "  - model: opus" else empty end),
+    (if .from then "  - from: \(.from)" else empty end),
+    ""' <<<"$1" >> "$QUEUE"
+  echo "$id"
+}
+
+# route <type>: "model effort budget" for an item type.
+route() { jq -r --arg t "$1" '(.types[$t] // .types.feature) | "\(.model) \(.effort) \(.budget_usd)"' "$ROUTING"; }
+role_route() { jq -r --arg r "$1" '.roles[$r] | "\(.model) \(.effort) \(.budget_usd)"' "$ROUTING"; }
+
+# next_rung <model:effort>: the escalation step after this one, or empty when the ladder is exhausted.
+# A Sonnet item moves to Opus at medium rather than raising Sonnet's effort.
+next_rung() {
+  jq -r --arg cur "$1" '.escalate as $e | ([range(0; $e | length) | select($e[.] == $cur)][0] // -1) as $i | $e[$i + 1] // empty' "$ROUTING"
+}
+
+add() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.4f", a + b }'; }
+ge()  { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
+
+# spent_today: dollars logged today across all rows except run summaries (which repeat item costs).
+spent_today() {
+  local today; today=$(date +%F)
+  [ -f "$DATA/runs.jsonl" ] || { echo 0; return; }
+  jq -s --arg d "$today" '[.[] | select(.kind != "run" and (.ts | startswith($d))) | .cost_usd] | add // 0' "$DATA/runs.jsonl"
+}
+
+# triage_new <key> <forced-type> < raw text: triages each input once.
+triage_new() {
+  local key=$1 forced=$2 tmp
+  grep -qxF "$key" "$DATA/seen/$REPO.txt" && return 0
+  tmp=$(mktemp); cat > "$tmp"
+  "$FACTORY/runner/triage.sh" "$REPO" "$key" "$tmp" "$forced" && echo "$key" >> "$DATA/seen/$REPO.txt"
+  rm -f "$tmp"
+}
+
+log_row() { jq -cn "$@" >> "$DATA/runs.jsonl"; }
+
+notify() {
+  local msg="[factory] $*"
+  echo "$(date -Is) $msg" >> "$DATA/notifications.log"
+  [ -n "${NOTIFY_CMD:-}" ] && printf '%s\n' "$msg" | sh -c "$NOTIFY_CMD" || true
+}
+
+# in_window: true when the current hour is inside RUN_HOURS ("1-7", or "0-23" for always).
+in_window() {
+  [ -z "${RUN_HOURS:-}" ] && return 0
+  local h lo hi; h=$((10#$(date +%H))); lo=${RUN_HOURS%-*}; hi=${RUN_HOURS#*-}
+  if [ "$lo" -le "$hi" ]; then [ "$h" -ge "$lo" ] && [ "$h" -le "$hi" ]; else [ "$h" -ge "$lo" ] || [ "$h" -le "$hi" ]; fi
+}

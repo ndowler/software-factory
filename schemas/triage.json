@@ -1,0 +1,7 @@
+{"type":"object","additionalProperties":false,"required":["decision","reason"],"properties":{
+"decision":{"type":"string","enum":["item","needs-human"]},
+"reason":{"type":"string"},
+"title":{"type":"string"},
+"type":{"type":"string","enum":["red","bug","maintenance","feature"]},
+"scope":{"type":"string"},"context":{"type":"string"},"done_when":{"type":"string"},
+"proof":{"type":"string"},"test":{"type":"string"},"ambiguous":{"type":"boolean"}}}
