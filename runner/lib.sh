@@ -39,16 +39,21 @@ load_repo() {
 # recover_killed: a run killed outright left a checkpoint; cut its branch back to the last passed item and report it for review.
 recover_killed() {
   # A killed run's checkpointed spend moves from its inflight file into runs.jsonl, so reports see it and spent_today counts it once.
-  local f c
+  local f c killed=
   for f in "$DATA/inflight/"????????-??????-"$REPO"; do
     [ -f "$f" ] || continue
+    killed=1
     c=$(cat "$f")
     log_row --arg ts "$(date -Is -r "$f")" --arg run "$(basename "$f")" --arg repo "$REPO" --argjson cost "${c:-0}" \
       '{kind: "item", ts: $ts, run: $run, repo: $repo, item: "", type: "", title: "", model: "", effort: "", outcome: "killed",
         attempts: 0, impl_cost_usd: $cost, verify_cost_usd: 0, cost_usd: $cost, duration_s: 0, verify_s: 0, verify_ok: false,
         review: "", fixes: "", sessions: []}' && rm -f "$f"
   done
-  [ -f "$DATA/active/$REPO" ] || return 0
+  if [ ! -f "$DATA/active/$REPO" ]; then
+    # Killed before any item passed: its uncommitted leftovers are the dead run's, not the operator's.
+    [ -n "$killed" ] && [ -d "$WT" ] && { git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq; }
+    return 0
+  fi
   local abr asha; read -r abr asha < "$DATA/active/$REPO"
   # Everything the killed item did past the last passed commit (committed or not) is saved before the reset.
   mkdir -p "$DATA/killed"
