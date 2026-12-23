@@ -143,7 +143,10 @@ run_setup() {
   agent_pid=$! verify_pid=$!
   wait "$agent_pid" || src=$?
   agent_pid="" verify_pid=""
-  [ "$src" -eq 0 ] || finish SETUP_ERROR
+  [ "$src" -eq 0 ] && return 0
+  # "soft": the attempt's own commit may have broken SETUP; the caller treats that as a failed attempt.
+  [ "${1:-}" = soft ] && return 1
+  finish SETUP_ERROR
 }
 
 cd "$REPO_DIR" || die "no repo at $REPO_DIR"
@@ -300,13 +303,18 @@ while :; do
 
   # Ignored files the attempt left behind must not help the verifier pass; rebuild what SETUP provides.
   git clean -fdxq -e .loop/
-  run_setup
+  setup_ok=1; run_setup soft || setup_ok=0
   t_v=$SECONDS vrc=0
-  # Background + wait, so a stop during verification is handled at once (timeout leaves the terminal's process group).
-  timeout "$VERIFY_TIMEOUT" bash -c "$VERIFY" > "$ITEM_DIR/verify-$attempts.log" 2>&1 &
-  agent_pid=$! verify_pid=$!
-  wait "$agent_pid" || vrc=$?
-  agent_pid="" verify_pid=""
+  if [ "$setup_ok" = 1 ]; then
+    # Background + wait, so a stop during verification is handled at once (timeout leaves the terminal's process group).
+    timeout "$VERIFY_TIMEOUT" bash -c "$VERIFY" > "$ITEM_DIR/verify-$attempts.log" 2>&1 &
+    agent_pid=$! verify_pid=$!
+    wait "$agent_pid" || vrc=$?
+    agent_pid="" verify_pid=""
+  else
+    vrc=1
+    { echo "SETUP failed on your committed tree, so the verifier did not run:"; tail -n 150 "$RUN_DIR/setup.log"; } > "$ITEM_DIR/verify-$attempts.log"
+  fi
   verify_s=$((SECONDS - t_v))
   [ "$vrc" -eq 124 ] && finish VERIFY_TIMEOUT
   proof_ok=0
