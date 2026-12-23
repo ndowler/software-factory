@@ -26,7 +26,7 @@ for j in "$FACTORY"/judges/*.md; do
   out=$(cat "$dir/judge-$name.out")
   cost=$(jq -r '.total_cost_usd // empty' <<<"$out" 2>/dev/null) || cost=
   # Killed (timeout 124, SIGKILL 137) without a reported cost: charge this judge's whole budget. A reported 0 stays 0.
-  if [ "$jrc" -ne 0 ] && [ -z "$cost" ]; then cost=$jbudget; fi
+  case $jrc in 0|2|126|127) ;; *) [ -n "$cost" ] || cost=$jbudget ;; esac  # 2/126/127: the CLI never started
   total=$(add "$total" "${cost:-0}")
   jq -c --arg ts "$(date -Is)" --arg run "$run" --arg item "$id" --arg judge "$name" --arg model "$model" \
     '{ts: $ts, run: $run, item: $item, judge: $judge, model: $model, flag: .structured_output.flag,

@@ -107,14 +107,14 @@ charge_attempt() {
   sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
   is_err=${is_err:-true} denials=${denials:-0}
   # Exited non-zero (timeout 124, SIGKILL 137) without reporting a cost: charge the attempt's whole budget so the caps cannot fail open.
-  if [ -z "$cost" ]; then if [ "$rc" -ne 0 ]; then cost=$budget; else cost=0; fi; fi
+  if [ -z "$cost" ]; then case $rc in 0|2|126|127) cost=0 ;; *) cost=$budget ;; esac; fi
   spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"; ckpt
 }
 
 # Add the finished review's cost. Killed (timeout 124, SIGKILL 137) without a reported cost: its whole budget, as for impl.
 charge_review() {
   local rcost; rcost=$(jq -r '.total_cost_usd // empty' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=
-  if [ "$rrc" -ne 0 ] && [ -z "$rcost" ]; then
+  if [ -z "$rcost" ] && ! case $rrc in 0|2|126|127) true ;; *) false ;; esac; then
     read -r _ _ rcost <<<"$(role_route review)"
     rcost=$(awk -v b="$rcost" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
   fi

@@ -15,7 +15,7 @@ out=$(SCHEMA_FILE=$FACTORY/schemas/triage.json SYSTEM_FILE=$REPO_DIR/CLAUDE.md "
 rm -f "$p"
 cost=$(jq -r '.total_cost_usd // empty' <<<"$out" 2>/dev/null) || cost=
 # Killed (timeout 124, SIGKILL 137) without a reported cost: charge the whole budget. A reported 0 stays 0.
-if [ "$rc" -ne 0 ] && [ -z "$cost" ]; then cost=$budget; fi
+case $rc in 0|2|126|127) ;; *) [ -n "$cost" ] || cost=$budget ;; esac  # 2/126/127: the CLI never started, nothing was spent
 log_row --arg ts "$(date -Is)" --arg repo "$REPO" --arg src "$src" --argjson cost "${cost:-0}" \
   --arg decision "$(jq -r '.structured_output.decision // "error"' <<<"$out" 2>/dev/null || echo error)" \
   '{kind: "triage", ts: $ts, repo: $repo, source: $src, decision: $decision, cost_usd: $cost}'
