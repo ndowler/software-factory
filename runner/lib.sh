@@ -36,6 +36,57 @@ load_repo() {
   touch "$QUEUE" "$DATA/seen/$REPO.txt"
 }
 
+# recover_killed: a run killed outright left a checkpoint; cut its branch back to the last passed item and report it for review.
+recover_killed() {
+  # A killed run's checkpointed spend moves from its inflight file into runs.jsonl, so reports see it and spent_today counts it once.
+  local f c killed=
+  for f in "$DATA/inflight/"????????-??????-"$REPO"; do
+    [ -f "$f" ] || continue
+    killed="$killed $(basename "$f")"
+    c=$(cat "$f")
+    log_row --arg ts "$(date -Is -r "$f")" --arg run "$(basename "$f")" --arg repo "$REPO" --argjson cost "${c:-0}" \
+      '{kind: "item", ts: $ts, run: $run, repo: $repo, item: "", type: "", title: "", model: "", effort: "", outcome: "killed",
+        attempts: 0, impl_cost_usd: $cost, verify_cost_usd: 0, cost_usd: $cost, duration_s: 0, verify_s: 0, verify_ok: false,
+        review: "", fixes: "", sessions: []}' && rm -f "$f"
+    # finish() never ran: write the run row it would have, so reports count this run and its stop reason.
+    jq -Rn --arg run "$(basename "$f")" '[inputs | fromjson? | select(type == "object" and .kind == "item" and .run == $run)]' "$DATA/runs.jsonl" > "$f.items" &&
+    log_row --arg ts "$(date -Is)" --arg run "$(basename "$f")" --arg repo "$REPO" --slurpfile items "$f.items" \
+      '$items[0] as $i | {kind: "run", ts: $ts, run: $run, repo: $repo, stop: "KILLED", iterations: ($i | map(.attempts) | add // 0),
+        items_done: ($i | map(select(.outcome == "done")) | length), commits: ($i | map(select(.outcome == "done")) | length),
+        cost_usd: ($i | map(.cost_usd) | add // 0), duration_s: 0, branch: ("factory/" + $run)}'
+    rm -f "$f.items"
+  done
+  if [ ! -f "$DATA/active/$REPO" ]; then
+    # Killed before any item passed: its uncommitted leftovers are the dead run's, not the operator's.
+    if [ -n "$killed" ] && [ -d "$WT" ]; then
+      local base=$BASE_BRANCH mb patch
+      git -C "$WT" rev-parse -q --verify "origin/$BASE_BRANCH" >/dev/null && base=origin/$BASE_BRANCH
+      mkdir -p "$DATA/killed"
+      git -C "$WT" add -A >/dev/null 2>&1
+      patch=$DATA/killed/$(date +%Y%m%d-%H%M%S)-$REPO.patch
+      mb=$(git -C "$WT" merge-base HEAD "$base" 2>/dev/null) &&
+        git -C "$WT" diff --cached --binary "$mb" > "$patch" 2>/dev/null
+      [ -s "$patch" ] || rm -f "$patch"
+      git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq
+      git -C "$WT" checkout -q --detach &&
+        for f in $killed; do git -C "$REPO_DIR" branch -q -D "factory/$f" 2>/dev/null; done
+    fi
+    return 0
+  fi
+  local abr asha; read -r abr asha < "$DATA/active/$REPO"
+  # Everything the killed item did past the last passed commit (committed or not) is saved before the reset.
+  mkdir -p "$DATA/killed"
+  git -C "$WT" add -A >/dev/null 2>&1
+  local patch; patch=$DATA/killed/$(date +%Y%m%d-%H%M%S)-$REPO.patch
+  git -C "$WT" diff --cached --binary "$asha" > "$patch" 2>/dev/null
+  [ -s "$patch" ] || rm -f "$patch"
+  git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq
+  git -C "$WT" checkout -q --detach "$asha" &&
+    git -C "$REPO_DIR" branch -q -f "$abr" "$asha" &&
+    echo "$abr" >> "$DATA/pending/$REPO" && rm -f "$DATA/active/$REPO" &&
+    echo "$REPO: recovered killed run's passed work on branch $abr, waiting for review"
+}
+
 # lock_app [wait-seconds]: one process per app at a time, so apps run in parallel but never twice.
 # mkdir is atomic everywhere (flock is missing on Git for Windows); a lock whose pid is gone is stale.
 lock_app() {
@@ -58,7 +109,7 @@ next_item() {
     function flush() { if (hl) { r = (t in rank) ? rank[t] : n + 1; if (!best || r < br) { best = hl; br = r } } hl = 0; t = "" }
     /^- \[ \] / { flush(); hl = NR; next }
     /^[^ \t]/   { flush(); next }
-    hl && tolower($0) ~ /^ +- *type: */ { v = $0; sub(/^ +- *[Tt]ype: */, "", v); gsub(/[ \t\r]+$/, "", v); t = tolower(v) }
+    hl && tolower($0) ~ /^[ \t]+- *type: */ { v = $0; sub(/^[ \t]+- *[Tt]ype: */, "", v); gsub(/[ \t\r]+$/, "", v); t = tolower(v) }
     END { flush(); print best }' "$QUEUE"
 }
 
@@ -68,7 +119,7 @@ open_count() { grep -c '^- \[ \] ' "$QUEUE" || true; }
 item_block() { awk -v s="$1" 'NR == s { print; next } NR > s { if (/^[ \t]/ || /^$/) print; else exit }' "$QUEUE"; }
 
 # field <key> < block: value of the first "  - key: value" line, case-insensitive.
-field() { sed -n "s/^ *- *$1: *//Ip" | head -n1 | tr -d '\r' | sed 's/ *$//'; }
+field() { sed -n "s/^[ \t]*- *$1: *//Ip" | head -n1 | tr -d '\r' | sed 's/ *$//'; }
 
 item_title() { head -n1 | sed 's/^- \[.\] //' | tr -d '\r'; }
 
@@ -90,11 +141,15 @@ set_state() {
 }
 
 # line_of <id>: current line of the open item with this id (the queue may have been edited since it was picked).
+# With a block as $2, the open item with that exact text wins over earlier items sharing the id (equal titles).
 line_of() {
-  local l
+  local l first=""
   for l in $(awk '/^- \[ \] / { print NR }' "$QUEUE"); do
-    [ "$(item_block "$l" | item_id)" = "$1" ] && { echo "$l"; return; }
+    [ "$(item_block "$l" | item_id)" = "$1" ] || continue
+    [ -z "$first" ] && first=$l
+    [ -n "${2:-}" ] && [ "$(item_block "$l")" = "$2" ] && { echo "$l"; return; }
   done
+  echo "$first"
 }
 
 new_id() { printf '%s' "$*$RANDOM$(date +%s%N)" | sha1sum | cut -c1-8; }
@@ -110,7 +165,7 @@ append_item() {
     "  - id: \($id)",
     "  - type: \(.type // "feature")",
     "  - Scope: \(.scope)",
-    (if .context then "  - Context: \(.context)" else empty end),
+    (if .context or .detail then "  - Context: \([.context, .detail] | map(select(.)) | join(" "))" else empty end),
     "  - Done when: \(.done_when)",
     "  - Proof: \(.proof // "the verifier output")",
     (if .test then "  - Test: \(.test)" else empty end),
@@ -134,16 +189,25 @@ add() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.4f", a + b }'; }
 ge()  { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 
 # spent_today: dollars logged today across all rows except run summaries (which repeat item costs).
+# Plus the checkpoints ($DATA/inflight/<run>) of items still running or killed before record_item.
 spent_today() {
-  local today; today=$(date +%F)
-  [ -f "$DATA/runs.jsonl" ] || { echo 0; return; }
-  jq -Rn --arg d "$today" '[inputs | fromjson? | select(type == "object" and .kind != "run" and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl"
+  local today logged=0 f c; today=$(date +%F)
+  # $1 (optional): a run id whose own spend is left out.
+  [ -f "$DATA/runs.jsonl" ] && logged=$(jq -Rn --arg d "$today" --arg x "${1:-}" '[inputs | fromjson? | select(type == "object" and .kind != "run" and .run != $x and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl")
+  # by mtime: a run started before midnight and killed after it still spent today
+  while IFS= read -r f; do
+    [ -n "${1:-}" ] && [ "${f##*/}" = "$1" ] && continue
+    c=$(cat "$f"); logged=$(add "$logged" "${c:-0}")
+  done < <(find "$DATA/inflight" -maxdepth 1 -type f -newermt "$today" 2>/dev/null)
+  echo "$logged"
 }
 
 # triage_new <key> <forced-type> < raw text: triages each input once.
 triage_new() {
   local key=$1 forced=$2 tmp
   grep -qxF "$key" "$DATA/seen/$REPO.txt" && return 0
+  # Daily cap reached: leave the input unseen so a later dispatch triages it.
+  ge "$(spent_today)" "${DAILY_USD_CAP:-30}" && { echo "daily cap reached: $key not triaged" >&2; return 1; }
   tmp=$(mktemp); cat > "$tmp"
   "$FACTORY/runner/triage.sh" "$REPO" "$key" "$tmp" "$forced" && echo "$key" >> "$DATA/seen/$REPO.txt"
   rm -f "$tmp"
