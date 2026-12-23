@@ -123,7 +123,7 @@ while :; do
   if [ "$id" != "$cur_id" ]; then
     # The item being retried left the queue (ticked or removed): drop its work and record it.
     [ -n "$cur_id" ] && { discard_to "$item_start" "$ITEM_DIR/abandoned.patch"; record_item aborted; }
-    cur_id=$id in_item=1 t_item=$SECONDS attempts=0 item_impl=0 item_verify=0 sessions="" verdict="" verify_ok="" verify_s=0
+    cur_id=$id in_item=1 t_item=$SECONDS attempts=0 stalls=0 item_impl=0 item_verify=0 sessions="" verdict="" verify_ok="" verify_s=0
     item_start=$(git rev-parse HEAD)
     title=$(item_title <<<"$block"); type=$(field type <<<"$block"); type=${type:-feature}
     scope=$(field scope <<<"$block"); fixes=$(field fixes <<<"$block"); tag=$(field model <<<"$block")
