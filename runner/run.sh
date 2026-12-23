@@ -254,10 +254,13 @@ while :; do
       [[ $f == "$s"* ]] && ok=1
     done
     # Paths after "Do not <verb>" are forbidden even inside an allowed prefix.
-    for s in $(sed -n 's/.*[Dd]o not [A-Za-z]*//p; ' <<<"$scope" | sed "s/[,;\`'\"]/ /g"); do
+    forbidden=""
+    case $scope in *[Dd]o\ not*) forbidden=$(sed -E "s/[Dd]o not +[A-Za-z]*/ /g; s/[,;\`'\"]/ /g" <<<"do not${scope#*[Dd]o not}") ;; esac
+    for s in $forbidden; do
       s=${s%.}
-      [[ $s == */* || $s == *.* ]] || continue
-      { [ "$f" = "$s" ] || [[ $f == "$s"* ]]; } && ok=0
+      [ -n "$s" ] || continue
+      [ "$f" = "$s" ] && ok=0
+      [[ $s == */* || $s == *.* ]] && [[ $f == "$s"* ]] && ok=0
     done
     [ "$ok" = 1 ] || outside="$outside $f"
   done
