@@ -6,6 +6,19 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 dir=$1 id=$2 base=$3
 run=$(basename "$(dirname "$(dirname "$dir")")")
+# Smallest file diffs first so a huge lockfile cannot push code out; a file cut at the total cap gets a marker.
+capped_diff() {
+  local base=$1 left=$2 rec f n
+  while IFS= read -r -d '' f; do
+    printf '%s %s\0' "$(git diff --no-renames "$base" HEAD -- "$f" | wc -c)" "$f"
+  done < <(git diff --no-renames --name-only -z "$base" HEAD || true) | sort -z -n -s |
+  while IFS= read -r -d '' rec; do
+    [ "$left" -gt 0 ] || break
+    f=${rec#* } n=${rec%% *}
+    git diff --no-renames "$base" HEAD -- "$f" | head -c "$left" || true
+    if [ "$n" -gt "$left" ]; then printf '\n... diff of %s cut at %s bytes\n' "$f" "$left"; left=0; else left=$((left - n)); fi
+  done
+}
 read -r model effort budget <<<"$(role_route judge)"
 total=0 apid=""
 trap '[ -z "$apid" ] || { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; total=$(add "$total" "$jbudget"); }; echo "$total"; exit 143' INT TERM
@@ -16,8 +29,7 @@ for j in "$FACTORY"/judges/*.md; do
   { cat "$j"
     printf '\n## Item %s\n\n' "$id"; cat "$dir/item.md"
     printf '\n## Artifacts (under .loop/artifacts/%s/)\n\n' "$id"; ls -1 ".loop/artifacts/$id" 2>/dev/null | sed 's/^/- /'
-    printf '\n## Diff\n\n```diff\n'; { git diff --no-renames --name-only -z "$base" HEAD || true; } |
-      { while IFS= read -r -d '' f; do git diff --no-renames "$base" HEAD -- "$f" | head -c 20000 || true; done; } | head -c 150000 || true; printf '\n```\n'
+    printf '\n## Diff\n\n```diff\n'; capped_diff "$base" 150000; printf '\n```\n'
   } > "$dir/judge-$name-prompt.md"
   SCHEMA_FILE=$FACTORY/schemas/judge.json "$here/agent.sh" read "$model" "$effort" "$jbudget" "$dir/judge-$name-prompt.md" > "$dir/judge-$name.out" &
   apid=$!
