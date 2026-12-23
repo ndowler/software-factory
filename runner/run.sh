@@ -253,7 +253,9 @@ while :; do
   if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else p_all=($PROTECT); fi; p_all+=(.factory/)
   # shellcheck disable=SC2206
   if [[ $PROTECT_EXISTING == *$'\n'* ]]; then mapfile -t p_old < <(printf '%s\n' "$PROTECT_EXISTING" | sed '/^$/d'); else p_old=($PROTECT_EXISTING); fi
-  prot=$( { git -c core.quotePath=false diff --name-only "$item_start" -- "${p_all[@]}"; git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- "${p_old[@]}"; } | sort -u)
+  # One pathspec at a time: git rejects the whole call for one bad path (e.g. ".."), which would unguard the rest.
+  prot=$( { for p in "${p_all[@]}"; do git -c core.quotePath=false diff --name-only "$item_start" -- "$p" 2>/dev/null; done
+            for p in "${p_old[@]}"; do git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- "$p" 2>/dev/null; done; } | sort -u)
   if [ -n "$prot" ]; then
     mark '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
