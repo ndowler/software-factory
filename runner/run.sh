@@ -245,14 +245,14 @@ while :; do
   for f in $changed; do
     ok=0
     [ "$f" = notes.md ] && ok=1
-    for s in $(sed 's/[Dd]o not.*//; s/[,;]/ /g' <<<"$scope"); do
+    for s in $(sed "s/[Dd]o not.*//; s/[,;\`'\"]/ /g" <<<"$scope"); do
       [ "$f" = "$s" ] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
       s=${s%.}
       [[ $f == "$s"* ]] && ok=1
     done
     # Paths after "Do not <verb>" are forbidden even inside an allowed prefix.
-    for s in $(sed -n 's/.*[Dd]o not [A-Za-z]*//p; ' <<<"$scope" | sed 's/[,;]/ /g'); do
+    for s in $(sed -n 's/.*[Dd]o not [A-Za-z]*//p; ' <<<"$scope" | sed "s/[,;\`'\"]/ /g"); do
       s=${s%.}
       [[ $s == */* || $s == *.* ]] || continue
       { [ "$f" = "$s" ] || [[ $f == "$s"* ]]; } && ok=0
