@@ -114,7 +114,8 @@ echo "=== run $RUN on $BRANCH from $start, budget \$$cap, $(open_count) open"
 
 while :; do
   [ "$iters" -ge "$MAX_ITERS" ] && finish MAX_ITERS
-  line=$(next_item)
+  line=""; [ -n "$cur_id" ] && line=$(line_of "$cur_id")
+  [ -n "$line" ] || line=$(next_item)
   [ -n "$line" ] || finish SUCCESS
   block=$(item_block "$line")
   id=$(item_id <<<"$block")
