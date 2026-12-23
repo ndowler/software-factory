@@ -275,6 +275,7 @@ while :; do
     scope=$(sed -E "s/(^|[[:space:](])[Dd][Oo]( +[Nn][Oo][Tt]|[Nn]'?[Tt]) /\1do not /g" <<<"$scope")
     for s in $(sed "s/[Dd]o not.*//; s/[][,;()\`'\"]/ /g" <<<"$scope"); do
       s=${s//$'\001'/ }; s=${s#"${s%%[! ]*}"}; s=${s%"${s##*[! ]}"}
+      while [[ $s == ./?* ]]; do s=${s#./}; done
       [ "$f" = "$s" ] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
       s=${s%.}
@@ -287,6 +288,7 @@ while :; do
     for s in $forbidden; do
       s=${s//$'\001'/ }; s=${s#"${s%%[! ]*}"}; s=${s%"${s##*[! ]}"}
       s=${s%.}
+      while [[ $s == ./?* ]]; do s=${s#./}; done
       [ -n "$s" ] || continue
       [ "$f" = "$s" ] && ok=0
       [[ $s == */* || $s == *.* ]] && [[ $f == "$s"* ]] && ok=0
