@@ -242,7 +242,8 @@ while :; do
   at=${AGENT_TIMEOUT:-45m} at_n=${AGENT_TIMEOUT:-45m}; at_n=${at_n%[smhd]}
   case $at in *m) at_n=$((${at_n%.*} * 60));; *h) at_n=$((${at_n%.*} * 3600));; *d) at_n=$((${at_n%.*} * 86400));; *) at_n=${at_n%.*};; esac
   [[ $subtype == error_max* || $rc -eq 124 ]] && capped=1
-  { [ "$rc" -eq 137 ] && [ $((SECONDS - t_agent)) -ge "$at_n" ]; } && capped=1
+  # agent.sh's timeout SIGKILLs only after --kill-after=30s; SECONDS is whole seconds, so a quick kill can read as 2s.
+  { [ "$rc" -eq 137 ] && [ $((SECONDS - t_agent)) -ge $((at_n + 30)) ]; } && capped=1
   if [ "$capped" = 0 ]; then
     { [ "$rc" -eq 0 ] && [ "$is_err" = false ]; } || finish AGENT_ERROR
   fi
