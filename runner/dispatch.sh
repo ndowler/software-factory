@@ -12,20 +12,26 @@ intake() {
   local inbox=$DATA/inbox/$REPO.md
   # Notes left in a batch by a dispatch killed outright: queue the untriaged ones again.
   local old
-  for old in "$DATA"/inbox/processed/????????-??????-"$REPO"/note-*.txt; do
+  # Only batches still marked .triaging count; batches from before the marker existed are left alone.
+  for old in "$DATA"/inbox/processed/????????-??????-"$REPO"/.triaging; do
     [ -f "$old" ] || continue
-    grep -qxF "inbox:$(basename "$(dirname "$old")")/$(basename "$old")" "$DATA/seen/$REPO.txt" 2>/dev/null ||
-      { cat "$old"; echo; } >> "$inbox"
-    rm -f "$old"
+    local dir; dir=$(dirname "$old")
+    for old in "$dir"/note-*.txt; do
+      [ -f "$old" ] || continue
+      grep -qxF "inbox:$(basename "$dir")/$(basename "$old")" "$DATA/seen/$REPO.txt" 2>/dev/null ||
+        { cat "$old"; echo; } >> "$inbox"
+      rm -f "$old"
+    done
+    rm -f "$dir/.triaging"
   done
   if [ -s "$inbox" ]; then
     local batch; batch=$DATA/inbox/processed/$(date +%Y%m%d-%H%M%S)-$REPO
-    mkdir -p "$batch"; mv "$inbox" "$batch/inbox.md"
+    mkdir -p "$batch"; touch "$batch/.triaging"; mv "$inbox" "$batch/inbox.md"
     awk -v RS= -v d="$batch" '{ f = d "/note-" NR ".txt"; print > f; close(f) }' "$batch/inbox.md"
     local notes=("$batch"/note-*.txt) i=0 n key
     # Cut off (closed terminal, kill): put back the note in flight and every later one.
     trap 'for ((; i < ${#notes[@]}; i++)); do n=${notes[i]}; [ -f "$n" ] || continue
-      grep -qxF "inbox:$(basename "$batch")/$(basename "$n")" "$DATA/seen/$REPO.txt" 2>/dev/null || { cat "$n"; echo; } >> "$inbox"; rm -f "$n"; done; exit 143' HUP INT TERM
+      grep -qxF "inbox:$(basename "$batch")/$(basename "$n")" "$DATA/seen/$REPO.txt" 2>/dev/null || { cat "$n"; echo; } >> "$inbox"; rm -f "$n"; done; rm -f "$batch/.triaging"; exit 143' HUP INT TERM
     for ((i = 0; i < ${#notes[@]}; i++)); do
       n=${notes[i]}
       [ -f "$n" ] || continue
@@ -35,6 +41,7 @@ intake() {
       grep -qxF "$key" "$DATA/seen/$REPO.txt" || { cat "$n"; echo; } >> "$inbox"
       rm -f "$n"
     done
+    rm -f "$batch/.triaging"
     trap - HUP INT TERM
   fi
   [ -n "${GH_REPO:-}" ] && command -v gh >/dev/null || return 0
