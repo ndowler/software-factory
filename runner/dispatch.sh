@@ -14,7 +14,12 @@ intake() {
     local batch; batch=$DATA/inbox/processed/$(date +%Y%m%d-%H%M%S)-$REPO
     mkdir -p "$batch"; mv "$inbox" "$batch/inbox.md"
     awk -v RS= -v d="$batch" '{ f = d "/note-" NR ".txt"; print > f; close(f) }' "$batch/inbox.md"
-    for n in "$batch"/note-*.txt; do triage_new "inbox:$(basename "$batch")/$(basename "$n")" "" < "$n"; done
+    for n in "$batch"/note-*.txt; do
+      local key="inbox:$(basename "$batch")/$(basename "$n")"
+      triage_new "$key" "" < "$n"
+      # Triage failed: put the note back so the next dispatch tries again.
+      grep -qxF "$key" "$DATA/seen/$REPO.txt" || { cat "$n"; echo; } >> "$inbox"
+    done
   fi
   [ -n "${GH_REPO:-}" ] && command -v gh >/dev/null || return 0
   # Issues labelled agent-ready. Applying the label is the approval.
