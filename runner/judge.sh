@@ -16,7 +16,8 @@ for j in "$FACTORY"/judges/*.md; do
   { cat "$j"
     printf '\n## Item %s\n\n' "$id"; cat "$dir/item.md"
     printf '\n## Artifacts (under .loop/artifacts/%s/)\n\n' "$id"; ls -1 ".loop/artifacts/$id" 2>/dev/null | sed 's/^/- /'
-    printf '\n## Diff\n\n```diff\n'; git diff "$base" HEAD | head -c 150000; printf '\n```\n'
+    printf '\n## Diff\n\n```diff\n'; { git diff --no-renames --name-only -z "$base" HEAD || true; } |
+      { while IFS= read -r -d '' f; do git diff --no-renames "$base" HEAD -- "$f" | head -c 20000 || true; done; } | head -c 150000 || true; printf '\n```\n'
   } > "$dir/judge-$name-prompt.md"
   SCHEMA_FILE=$FACTORY/schemas/judge.json "$here/agent.sh" read "$model" "$effort" "$jbudget" "$dir/judge-$name-prompt.md" > "$dir/judge-$name.out" &
   apid=$!
