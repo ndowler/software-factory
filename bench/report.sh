@@ -7,11 +7,14 @@ set -euo pipefail
 f=$DATA/bench.jsonl
 [ -s "$f" ] || die "no benchmark rows in $f"
 if [ "${1:-}" = --gate ]; then
-  jq -rs --arg b "$2" --arg n "$3" '
+  # Not "tee /dev/stderr": it truncates a log that stderr is redirected to, and fails when the user may not reopen it.
+  out=$(jq -rs --arg b "$2" --arg n "$3" '
     def rate(l): map(select(.label == l)) | group_by(.config) | map({key: .[0].config, value: (map(select(.pass)) | length) / length}) | from_entries;
     rate($b) as $B | rate($n) as $N
     | [$B | keys[] | select($N[.] != null and $N[.] < $B[.]) | "\(.): \($B[.]) -> \($N[.])"]
-    | if length > 0 then ("REGRESSION\n" + join("\n")) else "no regression" end' "$f" | tee /dev/stderr | grep -q '^no regression$'
+    | if length > 0 then ("REGRESSION\n" + join("\n")) else "no regression" end' "$f")
+  echo "$out" >&2
+  grep -q '^no regression' <<<"$out"
   exit
 fi
 jq -rs --arg l "${1:-}" '

@@ -30,7 +30,7 @@ check "the stop is named INTERRUPTED"                    stop_is INTERRUPTED
 sleep 1
 rpid=$(cat "$T/stub/review.pid" 2>/dev/null)
 alive=0; [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null && alive=1
-check "the review agent does not keep running after the stop" [ -n "$rpid" ] && [ "$alive" = 0 ]
+check "the review agent does not keep running after the stop" test -n "$rpid" -a "$alive" = 0
 [ -n "$rpid" ] && kill "$rpid" 2>/dev/null
 pkill -f "$T/stub/role.sh" 2>/dev/null
 wait "$pid" 2>/dev/null
