@@ -66,6 +66,7 @@ finish() {
       echo "$BRANCH" > "$DATA/pending/$REPO"
       [ "$PUSH" = 1 ] && { open_pr "$stop" || notify "$REPO $RUN: push or PR failed"; }
     fi
+    rm -f "$DATA/active/$REPO"
     # Detached, so the factory worktree never holds a branch you want to check out yourself.
     git checkout -q --detach "$start"
     [ "$commits" -gt 0 ] || git branch -q -D "$BRANCH"
@@ -286,6 +287,8 @@ while :; do
     fi
     echo "    review=$verdict"
     mark x "done in $RUN, review $verdict"
+    # Checkpoint for a hard kill (no trap runs): dispatch puts the branch back at this commit.
+    mkdir -p "$DATA/active"; echo "$BRANCH $(git rev-parse HEAD)" > "$DATA/active/$REPO"
     record_item done
     done_items=$((done_items + 1)) cur_id=""
     [ "$done_items" -ge "$MAX_ITEMS" ] && finish ITEM_CAP

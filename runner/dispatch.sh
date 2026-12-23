@@ -61,6 +61,14 @@ dispatch_one() {
   ge "$(spent_today)" "${DAILY_USD_CAP:-30}" && { echo "$REPO: daily cap reached"; return; }
   lock_app || { echo "$REPO: busy (a run is in progress)"; return; }
   intake
+  # A run killed outright left a checkpoint: cut its branch back to the last passed item and report it for review.
+  if [ -f "$DATA/active/$REPO" ]; then
+    local abr asha; read -r abr asha < "$DATA/active/$REPO"
+    git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq
+    git -C "$WT" checkout -q --detach "$asha" &&
+      git -C "$REPO_DIR" branch -q -f "$abr" "$asha" &&
+      echo "$abr" > "$DATA/pending/$REPO" && rm -f "$DATA/active/$REPO"
+  fi
   if [ -f "$DATA/pending/$REPO" ]; then
     local br; br=$(cat "$DATA/pending/$REPO")
     pending_resolved "$br" || { echo "$REPO: waiting for review of $br"; return; }
