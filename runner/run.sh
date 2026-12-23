@@ -320,7 +320,10 @@ while :; do
     { echo "SETUP failed on your committed tree, so the verifier did not run:"; tail -n 150 "$RUN_DIR/setup.log"; } > "$ITEM_DIR/verify-$attempts.log"
   fi
   verify_s=$((SECONDS - t_v))
-  { [ "$vrc" -eq 124 ] || [ "$vrc" -eq 137 ]; } && finish VERIFY_TIMEOUT
+  # 137 is a timeout only if the deadline passed; otherwise the verifier itself died from SIGKILL.
+  vt=${VERIFY_TIMEOUT%[smhd]}
+  case $VERIFY_TIMEOUT in *m) vt=$((${vt%.*} * 60));; *h) vt=$((${vt%.*} * 3600));; *d) vt=$((${vt%.*} * 86400));; *) vt=${vt%.*};; esac
+  { [ "$vrc" -eq 124 ] || { [ "$vrc" -eq 137 ] && [ "$verify_s" -ge "$vt" ]; }; } && finish VERIFY_TIMEOUT
   proof_ok=0
   [ -d ".loop/artifacts/$id" ] && [ -n "$(find ".loop/artifacts/$id" -type f -print -quit)" ] && proof_ok=1
   echo "    committed=$committed verify_rc=$vrc (${verify_s}s) proof=$proof_ok"
