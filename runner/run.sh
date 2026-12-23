@@ -369,6 +369,8 @@ while :; do
       git -c user.name=factory -c user.email=factory@localhost commit -qm "$id: apply the verifier's in-place fixes" || vrc=1
     fi
   fi
+  # SETUP's leftover rewrites of tracked files must not reach the next agent's commits; untracked output stays.
+  git reset -q --hard HEAD
   proof_ok=0
   [ -d ".loop/artifacts/$id" ] && [ -n "$(find ".loop/artifacts/$id" -type f -print -quit)" ] && proof_ok=1
   echo "    committed=$committed verify_rc=$vrc (${verify_s}s) proof=$proof_ok"
