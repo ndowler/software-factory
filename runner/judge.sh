@@ -7,6 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 dir=$1 id=$2 base=$3
 run=$(basename "$(dirname "$(dirname "$dir")")")
 read -r model effort budget <<<"$(role_route judge)"
+budget=$(awk -v b="$budget" -v l="${LEFT_USD:-$budget}" 'BEGIN { printf "%s", (b < l) ? b : l }')
 total=0
 for j in "$FACTORY"/judges/*.md; do
   name=$(basename "$j" .md)

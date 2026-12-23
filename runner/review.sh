@@ -7,6 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 dir=$1 id=$2 base=$3
 read -r model effort budget <<<"$(role_route review)"
+budget=$(awk -v b="$budget" -v l="${LEFT_USD:-$budget}" 'BEGIN { printf "%s", (b < l) ? b : l }')
 { cat "$FACTORY/prompts/REVIEW.md"
   printf '\n## Item %s\n\n' "$id"; cat "$dir/item.md"
   printf '\n## Artifacts (read them under .loop/artifacts/%s/)\n\n' "$id"

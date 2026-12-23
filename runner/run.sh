@@ -138,6 +138,10 @@ while :; do
     fi
   fi
 
+  # An attempt never gets more than what is left under the run cap.
+  LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { printf "%.4f", c - s }'); export LEFT_USD
+  ge 0 "$LEFT_USD" && finish BUDGET_USD
+  budget=$(awk -v b="$budget" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
   iters=$((iters + 1)) attempts=$((attempts + 1))
   before=$(git rev-parse HEAD)
   prompt=$ITEM_DIR/prompt-$attempts.md
@@ -227,6 +231,7 @@ while :; do
     git diff "$item_start" HEAD > "$ITEM_DIR/diff.patch"
     cp "$ITEM_DIR/verify-$attempts.log" ".loop/artifacts/$id/verify.log"
     cp -r ".loop/artifacts/$id" "$ITEM_DIR/artifacts"
+    LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
     "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err"
     rcost=$(jq -r '.total_cost_usd // 0' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=0
     verdict=$(jq -r '.structured_output.verdict // "error"' "$ITEM_DIR/review.json" 2>/dev/null) || verdict=error
@@ -234,6 +239,7 @@ while :; do
     jq -c --arg from "review of $id" '.structured_output.findings[]? | . + {type: "finding", from: $from}' "$ITEM_DIR/review.json" 2>/dev/null |
       while read -r finding; do append_item "$finding" > /dev/null; done
     if [ "${JUDGES:-0}" = 1 ]; then
+      LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
       jcost=$("$here/judge.sh" "$ITEM_DIR" "$id" "$item_start") || jcost=0
       spent=$(add "$spent" "${jcost:-0}"); item_verify=$(add "$item_verify" "${jcost:-0}")
     fi
