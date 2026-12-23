@@ -110,9 +110,11 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 2. One `claude -p` call through `agent.sh`: pinned model ID, explicit effort, `acceptEdits`,
    `--permission-prompts none`, exact allowlist, per-item `--max-budget-usd`, wall-clock timeout, JSON out.
 3. Read the result: exit code, `is_error`, `permission_denials`, `total_cost_usd`, `subtype`.
-4. Guards: `.loop/BLOCKED` stops the run; any change to `PROTECT` paths or to an existing file under
-   `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run.
-5. Drop uncommitted leftovers, run the verifier yourself, require saved proof in `.loop/artifacts/<id>/`.
+4. Drop uncommitted leftovers, so only committed work is judged.
+5. Guards: `.loop/BLOCKED` stops the run; the guards judge the committed diff since the item started, so
+   uncommitted edits are dropped rather than stopping the run. Any committed change to `PROTECT` paths or to
+   an existing file under `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run.
+   Then run the verifier yourself and require saved proof in `.loop/artifacts/<id>/`.
 6. Pass: fresh-context review (findings become `finding` items), optional judges, tick the item, record a row.
    Fail: feed the failure into the next attempt one rung up (`sonnet` goes to `opus:medium`, then `high`,
    `xhigh`). Two attempts with no commit, or the ladder's end, marks the item `[!]` and stops `NO_PROGRESS`.
@@ -140,7 +142,7 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 - Add work: `factory note "..."`, label an issue `agent-ready`, or add an item by hand with `factory queue`
   (format: `prompts/ITEM_TEMPLATE.md`).
 - Review: open the run's artifacts first, the diff second, then merge the PR (or delete the local branch when
-  `PUSH=0`). The dispatcher starts the next run only after that.
+  `PUSH=0`, or when a `PUSH=1` push or PR failed and no PR exists). The dispatcher starts the next run only after that.
 - Answer: `needs-human.md`, items marked `[!]` (fix the item, set it back to `[ ]`), paused apps (`factory status`
   says why; `factory resume` after the fix).
 - Supervised start: `MAX_ITERS=1 factory run personalwebsite`, read every diff, ten times, before cron.

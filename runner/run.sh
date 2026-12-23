@@ -34,7 +34,10 @@ record_item() {
       review: $review, fixes: $fixes, sessions: ($sessions | split(" ") | map(select(. != "")))}'
 }
 
-discard_to() { git diff "$1" > "$2" 2>/dev/null; git reset -q --hard "$1"; git clean -fdq; }
+# mark <x|!> <note>: set_state on the current item, found by id because the queue can change during a run.
+mark() { local l; l=$(line_of "$cur_id"); [ -n "$l" ] && set_state "$l" "$@"; }
+
+discard_to() { git add -A >/dev/null 2>&1; git diff --cached --binary "$1" > "$2" 2>/dev/null; git reset -q --hard "$1"; git clean -fdq; }
 
 open_pr() {
   git push -q -u origin "$BRANCH" || return 1
@@ -83,8 +86,26 @@ finish() {
   exit 1
 }
 
+# Read the finished impl attempt's output (rc, budget) and add its cost to the run and item totals.
+charge_attempt() {
+  out=$(cat "$ITEM_DIR/agent.out")
+  printf '%s\n' "$out" > "$ITEM_DIR/agent-$attempts.json"
+  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
+  is_err=$(jq -r '.is_error // false' <<<"$out" 2>/dev/null) || is_err=true
+  denials=$(jq -r '(.permission_denials // []) | length' <<<"$out" 2>/dev/null) || denials=0
+  subtype=$(jq -r '.subtype // ""' <<<"$out" 2>/dev/null) || subtype=""
+  sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
+  cost=${cost:-0} is_err=${is_err:-true} denials=${denials:-0}
+  # Exited non-zero (timeout 124, SIGKILL 137) without reporting a cost: charge the attempt's whole budget so the caps cannot fail open.
+  [ "$rc" -ne 0 ] && ge 0 "$cost" && cost=$budget
+  spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
+}
+
 # Ctrl-C or kill: drop the unfinished item and stop like any other named failure.
-trap 'finish INTERRUPTED' INT TERM
+agent_pid=""
+impl_pid=""
+# timeout (exec'd by agent.sh) forwards TERM to the CLI. An impl attempt in flight is charged before finish records it.
+trap '[ -z "$agent_pid" ] || { kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; rc=$?; [ "$agent_pid" = "$impl_pid" ] && charge_attempt; }; finish INTERRUPTED' INT TERM HUP
 
 cd "$REPO_DIR" || die "no repo at $REPO_DIR"
 [ "$(open_count)" -gt 0 ] || finish NO_WORK
@@ -110,14 +131,17 @@ ge 0 "$cap" && finish BUDGET_USD
 echo "=== run $RUN on $BRANCH from $start, budget \$$cap, $(open_count) open"
 
 while :; do
-  [ "$iters" -ge "$MAX_ITERS" ] && finish MAX_ITERS
-  line=$(next_item)
+  line=""; [ -n "$cur_id" ] && line=$(line_of "$cur_id")
+  [ -n "$line" ] || line=$(next_item)
   [ -n "$line" ] || finish SUCCESS
+  [ "$iters" -ge "$MAX_ITERS" ] && finish MAX_ITERS
   block=$(item_block "$line")
   id=$(item_id <<<"$block")
 
   if [ "$id" != "$cur_id" ]; then
-    cur_id=$id in_item=1 t_item=$SECONDS attempts=0 item_impl=0 item_verify=0 sessions="" verdict="" verify_ok="" verify_s=0
+    # The item being retried left the queue (ticked or removed): drop its work and record it.
+    [ -n "$cur_id" ] && { discard_to "$item_start" "$ITEM_DIR/abandoned.patch"; record_item aborted; }
+    cur_id=$id in_item=1 t_item=$SECONDS attempts=0 stalls=0 item_impl=0 item_verify=0 sessions="" verdict="" verify_ok="" verify_s=0
     item_start=$(git rev-parse HEAD)
     title=$(item_title <<<"$block"); type=$(field type <<<"$block"); type=${type:-feature}
     scope=$(field scope <<<"$block"); fixes=$(field fixes <<<"$block"); tag=$(field model <<<"$block")
@@ -127,11 +151,15 @@ while :; do
     mkdir -p "$ITEM_DIR"; printf '%s\n' "$block" > "$ITEM_DIR/item.md"
     rm -rf ".loop/artifacts/$id"
     if [ -z "$scope" ]; then
-      set_state "$line" '!' "blocked: no Scope: line, so the scope guard cannot run ($RUN)"
+      mark '!' "blocked: no Scope: line, so the scope guard cannot run ($RUN)"
       record_item blocked; finish BLOCKED
     fi
   fi
 
+  # An attempt never gets more than what is left under the run cap.
+  LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { printf "%.4f", c - s }'); export LEFT_USD
+  ge 0 "$LEFT_USD" && finish BUDGET_USD
+  budget=$(awk -v b="$budget" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
   iters=$((iters + 1)) attempts=$((attempts + 1))
   before=$(git rev-parse HEAD)
   prompt=$ITEM_DIR/prompt-$attempts.md
@@ -143,18 +171,17 @@ while :; do
   } > "$prompt"
   echo "=== [$iters] $id ($model/$effort, \$$budget) $title"
   rm -f .loop/BLOCKED
+  rm -rf ".loop/artifacts/$id"
   allow_fable=0
   [[ $model == fable || $model == claude-fable-* ]] && allow_fable=1
 
   rc=0
-  out=$(ALLOW_FABLE=$allow_fable SYSTEM_FILE=$PWD/CLAUDE.md "$here/agent.sh" impl "$model" "$effort" "$budget" "$prompt") || rc=$?
-  printf '%s\n' "$out" > "$ITEM_DIR/agent-$attempts.json"
-  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
-  is_err=$(jq -r '.is_error // false' <<<"$out" 2>/dev/null) || is_err=true
-  denials=$(jq -r '(.permission_denials // []) | length' <<<"$out" 2>/dev/null) || denials=0
-  subtype=$(jq -r '.subtype // ""' <<<"$out" 2>/dev/null) || subtype=""
-  sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
-  spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
+  # Background + wait, so the INT/TERM trap runs at once instead of after the agent exits.
+  ALLOW_FABLE=$allow_fable SYSTEM_FILE=$PWD/CLAUDE.md "$here/agent.sh" impl "$model" "$effort" "$budget" "$prompt" > "$ITEM_DIR/agent.out" &
+  agent_pid=$! impl_pid=$!
+  wait "$agent_pid" || rc=$?
+  agent_pid="" impl_pid=""
+  charge_attempt
   echo "    rc=$rc is_error=$is_err subtype=$subtype denials=$denials cost=$cost"
 
   # Hitting the item's dollar, turn or clock cap is a failed attempt (escalate), not a broken agent.
@@ -167,17 +194,19 @@ while :; do
 
   if [ -f .loop/BLOCKED ]; then
     reason=$(head -c 300 .loop/BLOCKED | tr '\r\n' '  ')
-    set_state "$line" '!' "blocked: $reason ($RUN)"
+    mark '!' "blocked: $reason ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/blocked.patch"
     record_item blocked; finish BLOCKED
   fi
 
+  # Only committed work counts; anything left uncommitted is saved and dropped, so the guards judge what is kept.
+  if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
   # Guards: compare against the item's start, so tests added by an earlier attempt of this item stay editable.
-  changed=$( { git diff --name-only "$item_start"; git ls-files --others --exclude-standard; } | sort -u)
+  changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u)
   # shellcheck disable=SC2086  # PROTECT holds space-separated pathspecs
-  prot=$( { git diff --name-only "$item_start" -- $PROTECT; git diff --name-only --diff-filter=MDR "$item_start" -- $PROTECT_EXISTING; } | sort -u)
+  prot=$( { git -c core.quotePath=false diff --name-only "$item_start" -- $PROTECT; git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- $PROTECT_EXISTING; } | sort -u)
   if [ -n "$prot" ]; then
-    set_state "$line" '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
+    mark '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
     record_item guard; finish GUARD_PROTECTED
   fi
@@ -187,6 +216,7 @@ while :; do
     ok=0
     [ "$f" = notes.md ] && ok=1
     for s in $(sed 's/[Dd]o not.*//; s/[,;]/ /g' <<<"$scope"); do
+      [ "$f" = "$s" ] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
       s=${s%.}
       [[ $f == "$s"* ]] && ok=1
@@ -194,15 +224,16 @@ while :; do
     [ "$ok" = 1 ] || outside="$outside $f"
   done
   if [ -n "$outside" ]; then
-    set_state "$line" '!' "failed: changed paths outside Scope:$outside ($RUN)"
+    mark '!' "failed: changed paths outside Scope:$outside ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
     record_item guard; finish GUARD_SCOPE
   fi
 
-  # Only committed work counts; anything left uncommitted is saved and dropped.
-  if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
   if [ "$(git rev-parse HEAD)" != "$before" ]; then committed=1 stalls=0; else committed=0 stalls=$((stalls + 1)); fi
 
+  # Ignored files the attempt left behind must not help the verifier pass; rebuild what SETUP provides.
+  git clean -fdxq -e .loop/
+  if [ -n "${SETUP:-}" ]; then bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 || finish SETUP_ERROR; fi
   t_v=$SECONDS vrc=0
   timeout "$VERIFY_TIMEOUT" bash -c "$VERIFY" > "$ITEM_DIR/verify-$attempts.log" 2>&1 || vrc=$?
   verify_s=$((SECONDS - t_v))
@@ -216,18 +247,32 @@ while :; do
     git diff "$item_start" HEAD > "$ITEM_DIR/diff.patch"
     cp "$ITEM_DIR/verify-$attempts.log" ".loop/artifacts/$id/verify.log"
     cp -r ".loop/artifacts/$id" "$ITEM_DIR/artifacts"
-    "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err"
+    LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
+    "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err" &
+    agent_pid=$!
+    rrc=0
+    wait "$agent_pid" || rrc=$?
+    agent_pid=""
     rcost=$(jq -r '.total_cost_usd // 0' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=0
+    # Killed (timeout 124, SIGKILL 137) without a reported cost: charge the review's whole budget, as for impl.
+    if [ "$rrc" -ne 0 ] && ge 0 "${rcost:-0}"; then
+      read -r _ _ rcost <<<"$(role_route review)"
+      rcost=$(awk -v b="$rcost" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
+    fi
     verdict=$(jq -r '.structured_output.verdict // "error"' "$ITEM_DIR/review.json" 2>/dev/null) || verdict=error
     spent=$(add "$spent" "${rcost:-0}"); item_verify=$(add "$item_verify" "${rcost:-0}")
     jq -c --arg from "review of $id" '.structured_output.findings[]? | . + {type: "finding", from: $from}' "$ITEM_DIR/review.json" 2>/dev/null |
       while read -r finding; do append_item "$finding" > /dev/null; done
     if [ "${JUDGES:-0}" = 1 ]; then
-      jcost=$("$here/judge.sh" "$ITEM_DIR" "$id" "$item_start") || jcost=0
+      LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
+      "$here/judge.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/judge.out" &
+      agent_pid=$!
+      wait "$agent_pid" && jcost=$(cat "$ITEM_DIR/judge.out") || jcost=0
+      agent_pid=""
       spent=$(add "$spent" "${jcost:-0}"); item_verify=$(add "$item_verify" "${jcost:-0}")
     fi
     echo "    review=$verdict"
-    set_state "$line" x "done in $RUN, review $verdict"
+    mark x "done in $RUN, review $verdict"
     record_item done
     done_items=$((done_items + 1)) cur_id=""
     [ "$done_items" -ge "$MAX_ITEMS" ] && finish ITEM_CAP
@@ -239,7 +284,7 @@ while :; do
     } > "$ITEM_DIR/failure.txt"
     nxt=$(next_rung "$model:$effort")
     if [ -z "$nxt" ] || [ "$stalls" -ge 2 ]; then
-      set_state "$line" '!' "failed after $attempts attempts in $RUN; see $ITEM_DIR/failure.txt"
+      mark '!' "failed after $attempts attempts in $RUN; see $ITEM_DIR/failure.txt"
       discard_to "$item_start" "$ITEM_DIR/failed.patch"
       record_item failed; finish NO_PROGRESS
     fi

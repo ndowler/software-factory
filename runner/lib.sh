@@ -25,7 +25,9 @@ load_repo() {
   local env; env=$(app_env "$REPO") || die "no app named '$REPO' (factory init inside the repo registers it)"
   [ -f "$env" ] || die "no $env"
   [ -f "$DATA/apps/$REPO" ] && REPO_DIR=$(cat "$DATA/apps/$REPO")
+  local iters=${MAX_ITERS-}  # the caller's MAX_ITERS (supervised start) beats the config's
   set -a; . "$env"; set +a
+  [ -n "$iters" ] && MAX_ITERS=$iters
   : "${REPO_DIR:?REPO_DIR missing in $env}" "${BASE_BRANCH:?BASE_BRANCH missing in $env}" \
     "${VERIFY:?VERIFY missing in $env: set the command that exits 0 when the repo is green}" "${ALLOW_TOOLS:?ALLOW_TOOLS missing in $env}"
   QUEUE=$DATA/queue/$REPO.md
@@ -87,12 +89,21 @@ set_state() {
   rm -f "$tmp"
 }
 
+# line_of <id>: current line of the open item with this id (the queue may have been edited since it was picked).
+line_of() {
+  local l
+  for l in $(awk '/^- \[ \] / { print NR }' "$QUEUE"); do
+    [ "$(item_block "$l" | item_id)" = "$1" ] && { echo "$l"; return; }
+  done
+}
+
 new_id() { printf '%s' "$*$RANDOM$(date +%s%N)" | sha1sum | cut -c1-8; }
 
 # append_item <json>: renders a triage or review item object into the queue (fields: title, type, scope,
 # done_when, proof, test, context, ambiguous, from). The script writes the format, so it never drifts.
 append_item() {
   local id; id=$(new_id "$1")
+  [ -s "$QUEUE" ] && [ -n "$(tail -c1 "$QUEUE")" ] && echo >> "$QUEUE"
   # Field text can come from an untrusted issue: a newline in it could forge an "- id:" or "- model:" line.
   jq -r --arg id "$id" 'map_values(if type == "string" then gsub("[\\r\\n]+"; " ") else . end) |
     "- [ ] \(.title)",
@@ -126,7 +137,7 @@ ge()  { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 spent_today() {
   local today; today=$(date +%F)
   [ -f "$DATA/runs.jsonl" ] || { echo 0; return; }
-  jq -s --arg d "$today" '[.[] | select(.kind != "run" and (.ts | startswith($d))) | .cost_usd] | add // 0' "$DATA/runs.jsonl"
+  jq -Rn --arg d "$today" '[inputs | fromjson? | select(type == "object" and .kind != "run" and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl"
 }
 
 # triage_new <key> <forced-type> < raw text: triages each input once.
@@ -138,7 +149,11 @@ triage_new() {
   rm -f "$tmp"
 }
 
-log_row() { jq -cn "$@" >> "$DATA/runs.jsonl"; }
+log_row() {
+  # a truncated last row has no newline; start on a fresh line so this row stays parseable
+  [ -s "$DATA/runs.jsonl" ] && [ -n "$(tail -c1 "$DATA/runs.jsonl")" ] && echo >> "$DATA/runs.jsonl"
+  jq -cn "$@" >> "$DATA/runs.jsonl"
+}
 
 notify() {
   local msg="[factory] $*"

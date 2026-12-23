@@ -10,13 +10,16 @@ read -r model effort budget <<<"$(role_route triage)"
 p=$(mktemp)
 { cat "$FACTORY/prompts/TRIAGE.md"; printf '\n## Source: %s\n\n' "$src"; cat "$raw"; } > "$p"
 cd "$REPO_DIR"
-out=$(SCHEMA_FILE=$FACTORY/schemas/triage.json SYSTEM_FILE=$REPO_DIR/CLAUDE.md "$here/agent.sh" read "$model" "$effort" "$budget" "$p") || {
-  rm -f "$p"; echo "triage failed for $src" >&2; exit 1; }
+rc=0
+out=$(SCHEMA_FILE=$FACTORY/schemas/triage.json SYSTEM_FILE=$REPO_DIR/CLAUDE.md "$here/agent.sh" read "$model" "$effort" "$budget" "$p") || rc=$?
 rm -f "$p"
-cost=$(jq -r '.total_cost_usd // 0' <<<"$out")
-log_row --arg ts "$(date -Is)" --arg repo "$REPO" --arg src "$src" --argjson cost "$cost" \
-  --arg decision "$(jq -r '.structured_output.decision // "error"' <<<"$out")" \
+cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
+# Killed (timeout 124, SIGKILL 137) without a reported cost: charge the whole budget.
+if [ "$rc" -ne 0 ] && ge 0 "${cost:-0}"; then cost=$budget; fi
+log_row --arg ts "$(date -Is)" --arg repo "$REPO" --arg src "$src" --argjson cost "${cost:-0}" \
+  --arg decision "$(jq -r '.structured_output.decision // "error"' <<<"$out" 2>/dev/null || echo error)" \
   '{kind: "triage", ts: $ts, repo: $repo, source: $src, decision: $decision, cost_usd: $cost}'
+[ "$rc" = 0 ] || { echo "triage failed for $src" >&2; exit 1; }
 item=$(jq -c --arg t "$forced" '.structured_output | if $t != "" then .type = $t else . end
   | if .decision == "item" and ((.title // "") == "" or (.scope // "") == "" or (.done_when // "") == "")
     then .decision = "needs-human" | .reason = "triage left title, scope or done_when empty: \(.reason)" else . end' <<<"$out")

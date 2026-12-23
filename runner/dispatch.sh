@@ -14,7 +14,13 @@ intake() {
     local batch; batch=$DATA/inbox/processed/$(date +%Y%m%d-%H%M%S)-$REPO
     mkdir -p "$batch"; mv "$inbox" "$batch/inbox.md"
     awk -v RS= -v d="$batch" '{ f = d "/note-" NR ".txt"; print > f; close(f) }' "$batch/inbox.md"
-    for n in "$batch"/note-*.txt; do triage_new "inbox:$(basename "$batch")/$(basename "$n")" "" < "$n"; done
+    for n in "$batch"/note-*.txt; do
+      [ -f "$n" ] || continue
+      local key="inbox:$(basename "$batch")/$(basename "$n")"
+      triage_new "$key" "" < "$n"
+      # Triage failed: put the note back so the next dispatch tries again.
+      grep -qxF "$key" "$DATA/seen/$REPO.txt" || { cat "$n"; echo; } >> "$inbox"
+    done
   fi
   [ -n "${GH_REPO:-}" ] && command -v gh >/dev/null || return 0
   # Issues labelled agent-ready. Applying the label is the approval.
@@ -33,7 +39,11 @@ intake() {
 pending_resolved() {
   local br=$1
   if [ "${PUSH:-0}" = 1 ]; then
-    case $(gh pr view "$br" -R "$GH_REPO" --json state -q .state 2>/dev/null) in MERGED|CLOSED) return 0 ;; *) return 1 ;; esac
+    case $(gh pr view "$br" -R "$GH_REPO" --json state -q .state 2>/dev/null) in
+      MERGED|CLOSED) return 0 ;;
+      "") ;; # no PR (push or PR failed): resolved once the local branch is deleted
+      *) return 1 ;;
+    esac
   fi
   ! git -C "$REPO_DIR" rev-parse --verify -q "refs/heads/$br" >/dev/null
 }
