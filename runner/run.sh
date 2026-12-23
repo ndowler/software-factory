@@ -208,6 +208,7 @@ while :; do
     ok=0
     [ "$f" = notes.md ] && ok=1
     for s in $(sed 's/[Dd]o not.*//; s/[,;]/ /g' <<<"$scope"); do
+      [ "$f" = "$s" ] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
       s=${s%.}
       [[ $f == "$s"* ]] && ok=1
