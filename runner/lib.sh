@@ -137,7 +137,7 @@ ge()  { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 spent_today() {
   local today; today=$(date +%F)
   [ -f "$DATA/runs.jsonl" ] || { echo 0; return; }
-  jq -s --arg d "$today" '[.[] | select(.kind != "run" and (.ts | startswith($d))) | .cost_usd] | add // 0' "$DATA/runs.jsonl"
+  jq -Rn --arg d "$today" '[inputs | fromjson? | select(type == "object" and .kind != "run" and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl"
 }
 
 # triage_new <key> <forced-type> < raw text: triages each input once.
