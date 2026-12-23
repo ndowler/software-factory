@@ -262,12 +262,15 @@ while :; do
     record_item guard; finish GUARD_PROTECTED
   fi
   outside=""
+  # Spaces inside a backtick code span are part of the path; shield them from word splitting.
+  scope=$(awk -F'`' -v OFS='`' '{for(i=2;i<=NF;i+=2) gsub(/ /,"\001",$i)}1' <<<"$scope")
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     ok=0
     [ "$f" = notes.md ] && ok=1
     scope=$(sed -E "s/(^|[[:space:](])[Dd][Oo]( +[Nn][Oo][Tt]|[Nn]'?[Tt]) /\1do not /g" <<<"$scope")
     for s in $(sed "s/[Dd]o not.*//; s/[][,;()\`'\"]/ /g" <<<"$scope"); do
+      s=${s//$'\001'/ }
       [ "$f" = "$s" ] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
       s=${s%.}
@@ -278,6 +281,7 @@ while :; do
     forbidden=""
     case $scope in *[Dd]o\ not*) forbidden=$(sed -E "s/[Dd]o not +[A-Za-z]*/ /g; s/[][,;()\`'\"]/ /g" <<<"do not${scope#*[Dd]o not}") ;; esac
     for s in $forbidden; do
+      s=${s//$'\001'/ }
       s=${s%.}
       [ -n "$s" ] || continue
       [ "$f" = "$s" ] && ok=0
