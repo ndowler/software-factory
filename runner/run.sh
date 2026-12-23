@@ -300,6 +300,8 @@ while :; do
     cp "$ITEM_DIR/verify-$attempts.log" ".loop/artifacts/$id/verify.log"
     cp -r ".loop/artifacts/$id" "$ITEM_DIR/artifacts"
     LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
+    read -r _ _ rbudget <<<"$(role_route review)"
+    ckpt "$(awk -v b="$rbudget" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')"
     "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err" &
     agent_pid=$! review_pid=$!
     rrc=0
@@ -313,6 +315,7 @@ while :; do
       while read -r finding; do append_item "$finding" > /dev/null; done
     if [ "${JUDGES:-0}" = 1 ]; then
       LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
+      ckpt "$LEFT_USD"
       "$here/judge.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/judge.out" &
       agent_pid=$!
       wait "$agent_pid"
