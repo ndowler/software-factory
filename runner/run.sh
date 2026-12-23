@@ -182,7 +182,11 @@ while :; do
   line=""; [ -n "$cur_id" ] && line=$(line_of "$cur_id" "$cur_block")
   [ -n "$line" ] || line=$(next_item)
   [ -n "$line" ] || finish SUCCESS
-  [ "$iters" -ge "$MAX_ITERS" ] && finish MAX_ITERS
+  if [ "$iters" -ge "$MAX_ITERS" ]; then
+    # Between items nothing broke: stop cleanly. Only an item still being retried is a stuck run.
+    [ -n "$cur_id" ] && finish MAX_ITERS
+    finish ITEM_CAP
+  fi
   block=$(item_block "$line")
   id=$(item_id <<<"$block")
 
