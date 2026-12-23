@@ -48,7 +48,8 @@ discard_to() { git add -A >/dev/null 2>&1; git diff --cached --binary "$1" > "$2
 open_pr() {
   git push -q -u origin "$BRANCH" || return 1
   local body
-  body=$(jq -rs --arg run "$RUN" '
+  body=$(jq -Rrn --arg run "$RUN" '
+    [inputs | fromjson?] |
     map(select(.kind == "item" and .run == $run)) |
     "| Item | Outcome | Model | Review | Cost |\n|---|---|---|---|---|\n" +
     (map("| `\(.item)` \(.title) | \(.outcome) | \(.model)/\(.effort) | \(.review) | $\(.cost_usd) |") | join("\n"))' "$DATA/runs.jsonl")
