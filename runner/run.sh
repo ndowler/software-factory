@@ -76,6 +76,8 @@ finish() {
     rm -f "$DATA/active/$REPO"
     # Detached, so the factory worktree never holds a branch you want to check out yourself.
     git checkout -q --detach "$start"
+    # SETUP output (lockfiles, installs) is the factory's own; leaving it would pause the next run as DIRTY_TREE.
+    git clean -fdxq -e .loop/
     [ "$commits" -gt 0 ] || git branch -q -D "$BRANCH"
   fi
   log_row --arg ts "$(date -Is)" --arg run "$RUN" --arg repo "$REPO" --arg stop "$stop" --arg branch "${BRANCH:-}" \
