@@ -253,6 +253,7 @@ while :; do
   for f in $changed; do
     ok=0
     [ "$f" = notes.md ] && ok=1
+    scope=$(sed -E 's/[Dd][Oo] +[Nn][Oo][Tt]/do not/g' <<<"$scope")
     for s in $(sed "s/[Dd]o not.*//; s/[,;\`'\"]/ /g" <<<"$scope"); do
       [ "$f" = "$s" ] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
