@@ -383,6 +383,7 @@ while :; do
     cp -r ".loop/artifacts/$id" "$ITEM_DIR/artifacts"
     set_cap
     LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
+    ge 0 "$LEFT_USD" && finish BUDGET_USD
     read -r _ _ rbudget <<<"$(role_route review)"
     ckpt "$(awk -v b="$rbudget" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')"
     "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err" &
