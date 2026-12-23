@@ -178,6 +178,8 @@ while :; do
     read -r model effort budget <<<"$(route "$type")"
     [ -n "$tag" ] && model=$tag
     ITEM_DIR=$RUN_DIR/items/$id
+    # Two items can share an id (equal titles): keep each one's records in its own directory.
+    for n in 2 3 4 5 6 7 8 9; do [ -e "$ITEM_DIR" ] || break; ITEM_DIR=$RUN_DIR/items/$id-$n; done
     mkdir -p "$ITEM_DIR"; printf '%s\n' "$block" > "$ITEM_DIR/item.md"
     rm -rf ".loop/artifacts/$id"
     if [ -z "$scope" ]; then
