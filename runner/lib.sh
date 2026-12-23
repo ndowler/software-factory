@@ -159,10 +159,10 @@ ge()  { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 spent_today() {
   local today logged=0 f c; today=$(date +%F)
   [ -f "$DATA/runs.jsonl" ] && logged=$(jq -Rn --arg d "$today" '[inputs | fromjson? | select(type == "object" and .kind != "run" and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl")
-  for f in "$DATA/inflight/$(date +%Y%m%d)"-*; do
-    [ -f "$f" ] || continue
+  # by mtime: a run started before midnight and killed after it still spent today
+  while IFS= read -r f; do
     c=$(cat "$f"); logged=$(add "$logged" "${c:-0}")
-  done
+  done < <(find "$DATA/inflight" -maxdepth 1 -type f -newermt "$today" 2>/dev/null)
   echo "$logged"
 }
 
