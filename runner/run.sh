@@ -279,8 +279,8 @@ while :; do
   # Spaces inside a backtick code span are part of the path; shield them from word splitting.
   scope=$(awk -F'`' -v OFS='`' '{for(i=2;i<=NF;i+=2) gsub(/ /,"\001",$i)}1' <<<"$scope")
   # Route-group and dynamic-route folders such as app/(auth)/ and app/[slug]/ are part of the path: shield their brackets.
-  scope=$(sed -E $'s#/\\(([^() /]*)\\)#/\x02\\1\x03#g; s#/\\[([^][ /]*)\\]#/\x04\\1\x05#g' <<<"$scope")
-  unshield() { s=${s//$'\002'/(}; s=${s//$'\003'/)}; s=${s//$'\004'/[}; s=${s//$'\005'/]}; }
+  scope=$(sed -E $'s#/\\(([^() /]*)\\)#/\x02\\1\x03#g; s#/\\[\\[([^][ /]*)\\]\\]#/\x06\\1\x07#g; s#/\\[([^][ /]*)\\]#/\x04\\1\x05#g' <<<"$scope")
+  unshield() { s=${s//$'\002'/(}; s=${s//$'\003'/)}; s=${s//$'\006'/[[}; s=${s//$'\007'/]]}; s=${s//$'\004'/[}; s=${s//$'\005'/]}; }
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     ok=0
