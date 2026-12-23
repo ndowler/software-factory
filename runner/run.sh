@@ -194,7 +194,7 @@ while :; do
   # Only committed work counts; anything left uncommitted is saved and dropped, so the guards judge what is kept.
   if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
   # Guards: compare against the item's start, so tests added by an earlier attempt of this item stay editable.
-  changed=$( { git -c core.quotePath=false diff --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u)
+  changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u)
   # shellcheck disable=SC2086  # PROTECT holds space-separated pathspecs
   prot=$( { git -c core.quotePath=false diff --name-only "$item_start" -- $PROTECT; git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- $PROTECT_EXISTING; } | sort -u)
   if [ -n "$prot" ]; then
