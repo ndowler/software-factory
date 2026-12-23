@@ -19,7 +19,7 @@ log=$DATA/nightly-$REPO-$(date +%F).log
 open_from() { awk -v k="  - from: $1:" '/^- \[/ { open = /^- \[ \]/ } open && index($0, k) == 1 { f = 1 } END { exit !f }' "$QUEUE"; }
 check() {  # check <key> <type> <label> <command>
   local rc=0
-  (cd "$wt" && timeout "${VERIFY_TIMEOUT:-15m}" bash -c "$4") > "$log.$1" 2>&1 || rc=$?
+  (cd "$wt" && timeout --kill-after=30s "${VERIFY_TIMEOUT:-15m}" bash -c "$4") > "$log.$1" 2>&1 || rc=$?
   echo "$3: exit $rc"
   [ "$rc" = 0 ] && return
   open_from "$1" && { echo "  an open $1 item already exists"; return; }
