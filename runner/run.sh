@@ -210,6 +210,9 @@ while :; do
 
   if [ "$(git rev-parse HEAD)" != "$before" ]; then committed=1 stalls=0; else committed=0 stalls=$((stalls + 1)); fi
 
+  # Ignored files the attempt left behind must not help the verifier pass; rebuild what SETUP provides.
+  git clean -fdxq -e .loop/
+  if [ -n "${SETUP:-}" ]; then bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 || finish SETUP_ERROR; fi
   t_v=$SECONDS vrc=0
   timeout "$VERIFY_TIMEOUT" bash -c "$VERIFY" > "$ITEM_DIR/verify-$attempts.log" 2>&1 || vrc=$?
   verify_s=$((SECONDS - t_v))
