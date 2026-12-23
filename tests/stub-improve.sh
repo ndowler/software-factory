@@ -7,7 +7,7 @@ case $prompt in
   "You look for real defects"*)
     [ "$mode" = silent ] && exit 1
     # Only the first lens of the first round reports: one real defect and one whose test passes.
-    if grep -q '^## Your lens: one' <<<"$prompt" && ! grep -q '(rejected)' <<<"$prompt"; then
+    if grep -q '^## Your lens: one' <<<"$prompt" && ! grep -q '^- Remove the bug' <<<"$prompt"; then
       echo 'check "no BUG file" [ ! -f "$SRC/runner/BUG" ]' > tests/cases/bug.sh
       echo 'check "sky is up" true' > tests/cases/bogus.sh
       f='{"promise":"p","harm":"h","cause":"c","scope":"runner/"}'

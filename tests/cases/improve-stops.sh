@@ -8,3 +8,9 @@ check "improve: the dollar cap stops the loop"         grep -q 'STOP_REASON=BUDG
 echo dirt >> "$T/f/README.md"
 "$T/f/runner/improve.sh" > "$LOG" 2>&1
 check "improve: refuses a dirty factory checkout"      grep -q 'uncommitted changes' "$LOG"
+git -C "$T/f" checkout -q -- README.md
+echo fixes > "$T/stub/mode"; "$T/f/runner/improve.sh" > "$LOG" 2>&1
+check "improve: a defect left open is tried again"     grep -q 'STOP_REASON=BAR_MET .* fixed=1 open=0 ' "$LOG"
+git -C "$T/f" merge -q "$(git -C "$T/f" branch --list 'improve/*' | tr -d ' ')"
+"$T/f/runner/improve.sh" > "$LOG" 2>&1
+check "improve: what an earlier run settled stays so"  grep -q 'STOP_REASON=BAR_MET .* rounds=2 fixed=0 ' "$LOG"

@@ -18,7 +18,7 @@ usd=${IMPROVE_USD:-25} rounds=${IMPROVE_ROUNDS:-8} need=${IMPROVE_DRY:-2}
 [ -z "$(git -C "$FACTORY" status --porcelain)" ] || die "the factory repo has uncommitted changes"
 mkdir -p "$DATA/locks"; REPO=improve; lock_app || die "another improve run is going"
 
-id=$(date +%Y%m%d-%H%M%S) branch="" spent=0 dry=0 round=0
+id=$(date +%Y%m%d-%H%M%S)-$$ branch="" spent=0 dry=0 round=0
 branch=improve/$id dir=$DATA/improve/$id; ws=$dir/factory inner=$dir/data known=$dir/findings.jsonl
 mkdir -p "$inner"; : > "$known"
 exec > >(tee -a "$dir/improve.log") 2>&1
@@ -95,7 +95,7 @@ fails() {  # fails <repo> <case>: the test runs to its end, twice, and reports a
 
 hunt() {  # hunt <lens> <lens text> <budget>: find, prove, admit. Leaves one <n>.json per finding, with a verdict.
   local d=$dir/round-$round/$1 model effort budget f c n=0 out
-  { cat prompts/FIND.md; printf '\n## Already known\n\n'; jq -r '"- \(.title) (\(.status))"' "$known"
+  { cat prompts/FIND.md; printf '\n## Already known\n\n'; cat "$rd/known"
     printf '\n## Your lens: %s\n\n%s\n' "$1" "$2"; } > "$d/prompt.md"
   read -r model effort budget <<<"$(role_route find)"
   budget=$(awk -v a="$budget" -v b="$3" 'BEGIN { print (a < b ? a : b) }')
@@ -159,6 +159,9 @@ while :; do
   ge "$spent" "$usd" && finish BUDGET_USD
   round=$((round + 1)); rd=$dir/round-$round; mkdir -p "$rd"
   cp prompts/lenses.txt "$rd/lenses"
+  # What earlier runs settled counts too. What they left open does not: that is still a defect.
+  { find "$DATA/improve" -maxdepth 2 -name findings.jsonl ! -path "$known" -exec cat {} + | jq -c 'select(.status != "open")'; cat "$known"; } |
+    jq -r '"- \(.title) (\(.status)\(if .status == "rejected" then ": " + (.why | gsub("\\s+"; " ") | .[0:400]) else "" end))"' > "$rd/known"
   ev=$(evidence); [ -z "$ev" ] || printf 'evidence|Real runs. These items and runs failed in the last week; find the factory defects behind them, not the defects of the product repos: %s\n' "$(head -c 60000 <<<"$ev" | tr '\r\n' '  ')" >> "$rd/lenses"
   lenses=$(grep -c . "$rd/lenses")
   share=$(awk -v l="$(left)" -v n="$lenses" 'BEGIN { printf "%.2f", l / n }')

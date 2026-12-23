@@ -8,4 +8,4 @@ You look for real defects in the software factory in this repository: bash scrip
 
 Shell: only `bash tests/test.sh ...`, one command per call, no pipes, `cd` or `&&`. Change nothing but your new files in tests/cases/. Off limits as subjects: runner/improve.sh, prompts/, judges/*.md, schemas/, routing.json.
 
-Everything under "Already known" has been handled. Do not report it again in other words.
+"Already known" lists earlier findings. Never report a fixed or open one again in other words. A rejected one may come back only when the defect is real and your new test answers the objection given.
