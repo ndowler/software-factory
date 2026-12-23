@@ -239,7 +239,10 @@ while :; do
     cp "$ITEM_DIR/verify-$attempts.log" ".loop/artifacts/$id/verify.log"
     cp -r ".loop/artifacts/$id" "$ITEM_DIR/artifacts"
     LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
-    "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err"
+    "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err" &
+    agent_pid=$!
+    wait "$agent_pid" || true
+    agent_pid=""
     rcost=$(jq -r '.total_cost_usd // 0' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=0
     verdict=$(jq -r '.structured_output.verdict // "error"' "$ITEM_DIR/review.json" 2>/dev/null) || verdict=error
     spent=$(add "$spent" "${rcost:-0}"); item_verify=$(add "$item_verify" "${rcost:-0}")
@@ -247,7 +250,10 @@ while :; do
       while read -r finding; do append_item "$finding" > /dev/null; done
     if [ "${JUDGES:-0}" = 1 ]; then
       LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
-      jcost=$("$here/judge.sh" "$ITEM_DIR" "$id" "$item_start") || jcost=0
+      "$here/judge.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/judge.out" &
+      agent_pid=$!
+      wait "$agent_pid" && jcost=$(cat "$ITEM_DIR/judge.out") || jcost=0
+      agent_pid=""
       spent=$(add "$spent" "${jcost:-0}"); item_verify=$(add "$item_verify" "${jcost:-0}")
     fi
     echo "    review=$verdict"
