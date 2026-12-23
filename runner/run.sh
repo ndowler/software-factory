@@ -173,6 +173,8 @@ while :; do
   subtype=$(jq -r '.subtype // ""' <<<"$out" 2>/dev/null) || subtype=""
   sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
   cost=${cost:-0} is_err=${is_err:-true} denials=${denials:-0}
+  # Killed by the wall clock before reporting a cost: charge the attempt's whole budget so the caps cannot fail open.
+  [ "$rc" -eq 124 ] && ge 0 "$cost" && cost=$budget
   spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
   echo "    rc=$rc is_error=$is_err subtype=$subtype denials=$denials cost=$cost"
 
