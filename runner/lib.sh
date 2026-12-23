@@ -43,7 +43,7 @@ recover_killed() {
   for f in "$DATA/inflight/"????????-??????-"$REPO"; do
     [ -f "$f" ] || continue
     c=$(cat "$f")
-    log_row --arg ts "$(date -Is)" --arg run "$(basename "$f")" --arg repo "$REPO" --argjson cost "${c:-0}" \
+    log_row --arg ts "$(date -Is -r "$f")" --arg run "$(basename "$f")" --arg repo "$REPO" --argjson cost "${c:-0}" \
       '{kind: "item", ts: $ts, run: $run, repo: $repo, item: "", type: "", title: "", model: "", effort: "", outcome: "killed",
         attempts: 0, impl_cost_usd: $cost, verify_cost_usd: 0, cost_usd: $cost, duration_s: 0, verify_s: 0, verify_ok: false,
         review: "", fixes: "", sessions: []}' && rm -f "$f"
