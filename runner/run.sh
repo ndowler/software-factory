@@ -262,6 +262,12 @@ while :; do
   # One pathspec at a time: git rejects the whole call for one bad path (e.g. ".."), which would unguard the rest.
   prot=$( { for p in "${p_all[@]}"; do git -c core.quotePath=false diff --name-only "$item_start" -- "$p" 2>/dev/null; done
             for p in "${p_old[@]}"; do git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- "$p" 2>/dev/null; done; } | sort -u)
+  # VERIFY may run package.json scripts: those definitions are checks too, so only the rest of the file may change.
+  if git cat-file -e "$item_start:package.json" 2>/dev/null; then
+    s_old=$(git show "$item_start:package.json" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null)
+    s_new=$(git show "HEAD:package.json" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null)
+    [ "$s_old" = "$s_new" ] || prot=$(printf '%s\npackage.json(scripts)' "$prot" | sed '/^$/d' | sort -u)
+  fi
   if [ -n "$prot" ]; then
     mark '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
