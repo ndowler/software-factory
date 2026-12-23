@@ -87,7 +87,9 @@ finish() {
 }
 
 # Ctrl-C or kill: drop the unfinished item and stop like any other named failure.
-trap 'finish INTERRUPTED' INT TERM
+agent_pid=""
+# timeout (exec'd by agent.sh) forwards TERM to the CLI.
+trap '[ -z "$agent_pid" ] || { kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; }; finish INTERRUPTED' INT TERM
 
 cd "$REPO_DIR" || die "no repo at $REPO_DIR"
 [ "$(open_count)" -gt 0 ] || finish NO_WORK
@@ -158,7 +160,12 @@ while :; do
   [[ $model == fable || $model == claude-fable-* ]] && allow_fable=1
 
   rc=0
-  out=$(ALLOW_FABLE=$allow_fable SYSTEM_FILE=$PWD/CLAUDE.md "$here/agent.sh" impl "$model" "$effort" "$budget" "$prompt") || rc=$?
+  # Background + wait, so the INT/TERM trap runs at once instead of after the agent exits.
+  ALLOW_FABLE=$allow_fable SYSTEM_FILE=$PWD/CLAUDE.md "$here/agent.sh" impl "$model" "$effort" "$budget" "$prompt" > "$ITEM_DIR/agent.out" &
+  agent_pid=$!
+  wait "$agent_pid" || rc=$?
+  agent_pid=""
+  out=$(cat "$ITEM_DIR/agent.out")
   printf '%s\n' "$out" > "$ITEM_DIR/agent-$attempts.json"
   cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
   is_err=$(jq -r '.is_error // false' <<<"$out" 2>/dev/null) || is_err=true
