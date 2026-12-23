@@ -179,6 +179,8 @@ while :; do
     record_item blocked; finish BLOCKED
   fi
 
+  # Only committed work counts; anything left uncommitted is saved and dropped, so the guards judge what is kept.
+  if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
   # Guards: compare against the item's start, so tests added by an earlier attempt of this item stay editable.
   changed=$( { git diff --name-only "$item_start"; git ls-files --others --exclude-standard; } | sort -u)
   # shellcheck disable=SC2086  # PROTECT holds space-separated pathspecs
@@ -206,8 +208,6 @@ while :; do
     record_item guard; finish GUARD_SCOPE
   fi
 
-  # Only committed work counts; anything left uncommitted is saved and dropped.
-  if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
   if [ "$(git rev-parse HEAD)" != "$before" ]; then committed=1 stalls=0; else committed=0 stalls=$((stalls + 1)); fi
 
   t_v=$SECONDS vrc=0
