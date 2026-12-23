@@ -261,7 +261,7 @@ while :; do
   # Guards: compare against the item's start, so tests added by an earlier attempt of this item stay editable.
   # guard_scan [fix]: sets $prot and $outside. With "fix" it judges the verifier's uncommitted edits to tracked files.
   guard_scan() {
-  if [ "${1:-}" = fix ]; then changed=$(git -c core.quotePath=false diff --no-renames --name-only HEAD)
+  if [ "${1:-}" = fix ]; then changed=$fix_paths
   else changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u); fi
   # Pathspec lists are newline-separated when any path has a space, else space-separated.
   # shellcheck disable=SC2206
@@ -279,6 +279,10 @@ while :; do
     if [ "${1:-}" = fix ]; then s_new=$(jq -S -c '.scripts // {}' "$pj" 2>/dev/null); else s_new=$(git show "HEAD:$pj" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null); fi
     [ "$s_old" = "$s_new" ] || prot=$(printf '%s\n%s(scripts)' "$prot" "$pj" | sed '/^$/d' | sort -u)
   done < <(git -c core.quotePath=false ls-tree -r --name-only "$item_start" | grep -E '(^|/)package\.json$' | grep -Ev '(^|/)node_modules/')
+  # Fix mode judges only the verifier's own edits, not SETUP's rewrites.
+  if [ "${1:-}" = fix ] && [ -n "$prot" ]; then
+    prot=$(while IFS= read -r f; do grep -Fxq -- "${f%(scripts)}" <<<"$changed" && printf '%s\n' "$f"; done <<<"$prot")
+  fi
   outside=""
   [ -z "$prot" ] || return 0
   # Spaces inside a backtick code span are part of the path; shield them from word splitting.
@@ -331,6 +335,8 @@ while :; do
   # Ignored files the attempt left behind must not help the verifier pass; rebuild what SETUP provides.
   git clean -fdxq -e .loop/
   setup_ok=1; run_setup soft || setup_ok=0
+  # SETUP's own rewrites of tracked files are the factory's, not the verifier's: remember the tree they leave.
+  setup_snap=$(git stash create 2>/dev/null) || setup_snap=""
   # A tree SETUP already passed on cannot have broken it: that failure is infrastructure.
   [ "$setup_ok" = 1 ] || [ "$(git rev-parse 'HEAD^{tree}')" != "$setup_tree" ] || finish SETUP_ERROR
   t_v=$SECONDS vrc=0
@@ -350,13 +356,16 @@ while :; do
   case $VERIFY_TIMEOUT in *m) vt=$((${vt%.*} * 60));; *h) vt=$((${vt%.*} * 3600));; *d) vt=$((${vt%.*} * 86400));; *) vt=${vt%.*};; esac
   { [ "$vrc" -eq 124 ] || { [ "$vrc" -eq 137 ] && [ "$verify_s" -ge "$vt" ]; }; } && finish VERIFY_TIMEOUT
   # A verifier that fixes files in place and exits 0 passed only on its own edits: commit them so the branch passes too.
-  if [ "$vrc" = 0 ] && ! git diff --quiet HEAD; then
+  fix_paths=""
+  [ "$vrc" != 0 ] || fix_paths=$(git -c core.quotePath=false diff --no-renames --name-only "${setup_snap:-HEAD}")
+  if [ -n "$fix_paths" ]; then
     guard_scan fix
     if [ -n "$prot$outside" ]; then
       echo "factory: the verifier edited files the guards forbid, so its fixes are not committed:$(echo $prot $outside)" | tee -a "$ITEM_DIR/verify-$attempts.log"
       vrc=1
     else
-      git add -u
+      mapfile -t fix_list <<<"$fix_paths"
+      git add -- "${fix_list[@]}"
       git -c user.name=factory -c user.email=factory@localhost commit -qm "$id: apply the verifier's in-place fixes" || vrc=1
     fi
   fi
