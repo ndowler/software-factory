@@ -15,6 +15,7 @@ intake() {
     mkdir -p "$batch"; mv "$inbox" "$batch/inbox.md"
     awk -v RS= -v d="$batch" '{ f = d "/note-" NR ".txt"; print > f; close(f) }' "$batch/inbox.md"
     for n in "$batch"/note-*.txt; do
+      [ -f "$n" ] || continue
       local key="inbox:$(basename "$batch")/$(basename "$n")"
       triage_new "$key" "" < "$n"
       # Triage failed: put the note back so the next dispatch tries again.
