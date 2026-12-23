@@ -251,6 +251,7 @@ while :; do
       [ "$f" = "$s" ] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
       s=${s%.}
+      [ -n "$s" ] || continue
       [[ $f == "$s"* ]] && ok=1
     done
     # Paths after "Do not <verb>" are forbidden even inside an allowed prefix.
