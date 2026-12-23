@@ -113,7 +113,7 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 4. Drop uncommitted leftovers, so only committed work is judged. If the verifier passes after rewriting tracked files (`eslint --fix`, `prettier --write`), those edits are committed too, so the branch passes the check.
 5. Guards: `.loop/BLOCKED` stops the run; the guards judge the committed diff since the item started, so
    uncommitted edits are dropped rather than stopping the run. Any committed change to `PROTECT` paths or to
-   an existing file under `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run. `PROTECT` and `PROTECT_EXISTING` are space-separated; a value containing a newline is split on newlines instead, so paths may contain spaces.
+   an existing file under `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run. `PROTECT` and `PROTECT_EXISTING` are space-separated; a value containing a newline is split on newlines instead, so paths may contain spaces. `factory init` also adds colocated tests that are already committed (`*_test.go`, `*.test.*`, `*.spec.*`, nested `__tests__/`) to `PROTECT_EXISTING`.
    A commit that changes the `scripts` object of any `package.json` is also a protected-path change (stops the run `GUARD_PROTECTED` with `package.json(scripts)`), because VERIFY runs those scripts. Nothing switches this off; an operator who wants a script changed must make that change by hand.
    Then run the verifier yourself and require saved proof in `.loop/artifacts/<id>/`.
 6. Pass: fresh-context review (findings become `finding` items), optional judges, tick the item, record a row.

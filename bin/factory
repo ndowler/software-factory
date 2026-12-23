@@ -115,6 +115,12 @@ cmd_init() {
       [ -d "$tests_dir" ] && tests_dir="$tests_dir$NL$sub_tests" || tests_dir=$sub_tests
       tests_dir=$tests_dir$NL  # trailing newline marks the newline-separated form
     fi
+    # Colocated tests (Go foo_test.go, JS foo.test.ts, nested __tests__/) live next to the code, not under tests/.
+    for s in '*_test.go' '*.test.*' '*.spec.*' '__tests__/**'; do
+      git ls-files ":(glob)**/$s" | grep -q . || continue
+      [[ $tests_dir == *$'\n' ]] || tests_dir=$tests_dir$NL
+      tests_dir="$tests_dir:(glob)**/$s$NL"
+    done
     base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
     [ -n "$base" ] || base=$(git branch --show-current); base=${base:-main}
     gh=$(git remote get-url origin 2>/dev/null | sed -n 's#.*github\.com[:/]\([^/]*/[^/]*\)$#\1#p' | sed 's/\.git$//')
