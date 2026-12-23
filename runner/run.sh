@@ -34,6 +34,9 @@ record_item() {
       review: $review, fixes: $fixes, sessions: ($sessions | split(" ") | map(select(. != "")))}'
 }
 
+# mark <x|!> <note>: set_state on the current item, found by id because the queue can change during a run.
+mark() { local l; l=$(line_of "$cur_id"); [ -n "$l" ] && set_state "$l" "$@"; }
+
 discard_to() { git diff "$1" > "$2" 2>/dev/null; git reset -q --hard "$1"; git clean -fdq; }
 
 open_pr() {
@@ -127,7 +130,7 @@ while :; do
     mkdir -p "$ITEM_DIR"; printf '%s\n' "$block" > "$ITEM_DIR/item.md"
     rm -rf ".loop/artifacts/$id"
     if [ -z "$scope" ]; then
-      set_state "$line" '!' "blocked: no Scope: line, so the scope guard cannot run ($RUN)"
+      mark '!' "blocked: no Scope: line, so the scope guard cannot run ($RUN)"
       record_item blocked; finish BLOCKED
     fi
   fi
@@ -167,7 +170,7 @@ while :; do
 
   if [ -f .loop/BLOCKED ]; then
     reason=$(head -c 300 .loop/BLOCKED | tr '\r\n' '  ')
-    set_state "$line" '!' "blocked: $reason ($RUN)"
+    mark '!' "blocked: $reason ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/blocked.patch"
     record_item blocked; finish BLOCKED
   fi
@@ -177,7 +180,7 @@ while :; do
   # shellcheck disable=SC2086  # PROTECT holds space-separated pathspecs
   prot=$( { git diff --name-only "$item_start" -- $PROTECT; git diff --name-only --diff-filter=MDR "$item_start" -- $PROTECT_EXISTING; } | sort -u)
   if [ -n "$prot" ]; then
-    set_state "$line" '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
+    mark '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
     record_item guard; finish GUARD_PROTECTED
   fi
@@ -194,7 +197,7 @@ while :; do
     [ "$ok" = 1 ] || outside="$outside $f"
   done
   if [ -n "$outside" ]; then
-    set_state "$line" '!' "failed: changed paths outside Scope:$outside ($RUN)"
+    mark '!' "failed: changed paths outside Scope:$outside ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
     record_item guard; finish GUARD_SCOPE
   fi
@@ -227,7 +230,7 @@ while :; do
       spent=$(add "$spent" "${jcost:-0}"); item_verify=$(add "$item_verify" "${jcost:-0}")
     fi
     echo "    review=$verdict"
-    set_state "$line" x "done in $RUN, review $verdict"
+    mark x "done in $RUN, review $verdict"
     record_item done
     done_items=$((done_items + 1)) cur_id=""
     [ "$done_items" -ge "$MAX_ITEMS" ] && finish ITEM_CAP
@@ -239,7 +242,7 @@ while :; do
     } > "$ITEM_DIR/failure.txt"
     nxt=$(next_rung "$model:$effort")
     if [ -z "$nxt" ] || [ "$stalls" -ge 2 ]; then
-      set_state "$line" '!' "failed after $attempts attempts in $RUN; see $ITEM_DIR/failure.txt"
+      mark '!' "failed after $attempts attempts in $RUN; see $ITEM_DIR/failure.txt"
       discard_to "$item_start" "$ITEM_DIR/failed.patch"
       record_item failed; finish NO_PROGRESS
     fi

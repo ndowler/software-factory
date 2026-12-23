@@ -87,6 +87,14 @@ set_state() {
   rm -f "$tmp"
 }
 
+# line_of <id>: current line of the open item with this id (the queue may have been edited since it was picked).
+line_of() {
+  local l
+  for l in $(awk '/^- \[ \] / { print NR }' "$QUEUE"); do
+    [ "$(item_block "$l" | item_id)" = "$1" ] && { echo "$l"; return; }
+  done
+}
+
 new_id() { printf '%s' "$*$RANDOM$(date +%s%N)" | sha1sum | cut -c1-8; }
 
 # append_item <json>: renders a triage or review item object into the queue (fields: title, type, scope,
