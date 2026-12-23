@@ -149,6 +149,7 @@ while :; do
   } > "$prompt"
   echo "=== [$iters] $id ($model/$effort, \$$budget) $title"
   rm -f .loop/BLOCKED
+  rm -rf ".loop/artifacts/$id"
   allow_fable=0
   [[ $model == fable || $model == claude-fable-* ]] && allow_fable=1
 
