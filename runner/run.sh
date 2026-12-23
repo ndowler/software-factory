@@ -89,7 +89,7 @@ finish() {
 # Ctrl-C or kill: drop the unfinished item and stop like any other named failure.
 agent_pid=""
 # timeout (exec'd by agent.sh) forwards TERM to the CLI.
-trap '[ -z "$agent_pid" ] || { kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; }; finish INTERRUPTED' INT TERM
+trap '[ -z "$agent_pid" ] || { kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; }; finish INTERRUPTED' INT TERM HUP
 
 cd "$REPO_DIR" || die "no repo at $REPO_DIR"
 [ "$(open_count)" -gt 0 ] || finish NO_WORK
