@@ -13,9 +13,9 @@ cd "$REPO_DIR"
 rc=0
 out=$(SCHEMA_FILE=$FACTORY/schemas/triage.json SYSTEM_FILE=$REPO_DIR/CLAUDE.md "$here/agent.sh" read "$model" "$effort" "$budget" "$p") || rc=$?
 rm -f "$p"
-cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
-# Killed (timeout 124, SIGKILL 137) without a reported cost: charge the whole budget.
-if [ "$rc" -ne 0 ] && ge 0 "${cost:-0}"; then cost=$budget; fi
+cost=$(jq -r '.total_cost_usd // empty' <<<"$out" 2>/dev/null) || cost=
+# Killed (timeout 124, SIGKILL 137) without a reported cost: charge the whole budget. A reported 0 stays 0.
+if [ "$rc" -ne 0 ] && [ -z "$cost" ]; then cost=$budget; fi
 log_row --arg ts "$(date -Is)" --arg repo "$REPO" --arg src "$src" --argjson cost "${cost:-0}" \
   --arg decision "$(jq -r '.structured_output.decision // "error"' <<<"$out" 2>/dev/null || echo error)" \
   '{kind: "triage", ts: $ts, repo: $repo, source: $src, decision: $decision, cost_usd: $cost}'

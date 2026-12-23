@@ -24,9 +24,9 @@ for j in "$FACTORY"/judges/*.md; do
   wait "$apid" || jrc=$?
   apid=""
   out=$(cat "$dir/judge-$name.out")
-  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
-  # Killed (timeout 124, SIGKILL 137) without a reported cost: charge this judge's whole budget.
-  if [ "$jrc" -ne 0 ] && ge 0 "${cost:-0}"; then cost=$jbudget; fi
+  cost=$(jq -r '.total_cost_usd // empty' <<<"$out" 2>/dev/null) || cost=
+  # Killed (timeout 124, SIGKILL 137) without a reported cost: charge this judge's whole budget. A reported 0 stays 0.
+  if [ "$jrc" -ne 0 ] && [ -z "$cost" ]; then cost=$jbudget; fi
   total=$(add "$total" "${cost:-0}")
   jq -c --arg ts "$(date -Is)" --arg run "$run" --arg item "$id" --arg judge "$name" --arg model "$model" \
     '{ts: $ts, run: $run, item: $item, judge: $judge, model: $model, flag: .structured_output.flag,

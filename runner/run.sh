@@ -98,21 +98,21 @@ finish() {
 charge_attempt() {
   out=$(cat "$ITEM_DIR/agent.out")
   printf '%s\n' "$out" > "$ITEM_DIR/agent-$attempts.json"
-  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
+  cost=$(jq -r '.total_cost_usd // empty' <<<"$out" 2>/dev/null) || cost=
   is_err=$(jq -r '.is_error // false' <<<"$out" 2>/dev/null) || is_err=true
   denials=$(jq -r '(.permission_denials // []) | length' <<<"$out" 2>/dev/null) || denials=0
   subtype=$(jq -r '.subtype // ""' <<<"$out" 2>/dev/null) || subtype=""
   sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
-  cost=${cost:-0} is_err=${is_err:-true} denials=${denials:-0}
+  is_err=${is_err:-true} denials=${denials:-0}
   # Exited non-zero (timeout 124, SIGKILL 137) without reporting a cost: charge the attempt's whole budget so the caps cannot fail open.
-  [ "$rc" -ne 0 ] && ge 0 "$cost" && cost=$budget
+  if [ -z "$cost" ]; then if [ "$rc" -ne 0 ]; then cost=$budget; else cost=0; fi; fi
   spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"; ckpt
 }
 
 # Add the finished review's cost. Killed (timeout 124, SIGKILL 137) without a reported cost: its whole budget, as for impl.
 charge_review() {
-  local rcost; rcost=$(jq -r '.total_cost_usd // 0' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=0
-  if [ "$rrc" -ne 0 ] && ge 0 "${rcost:-0}"; then
+  local rcost; rcost=$(jq -r '.total_cost_usd // empty' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=
+  if [ "$rrc" -ne 0 ] && [ -z "$rcost" ]; then
     read -r _ _ rcost <<<"$(role_route review)"
     rcost=$(awk -v b="$rcost" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
   fi
