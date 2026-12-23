@@ -274,7 +274,7 @@ while :; do
     done
     # Paths after "Do not <verb>" are forbidden even inside an allowed prefix.
     forbidden=""
-    case $scope in *[Dd]o\ not*) forbidden=$(sed -E "s/[Dd]o not +[A-Za-z]*/ /g; s/[,;\`'\"]/ /g" <<<"do not${scope#*[Dd]o not}") ;; esac
+    case $scope in *[Dd]o\ not*) forbidden=$(sed -E "s/[Dd]o not +[A-Za-z]*/ /g; s/[,;()\`'\"]/ /g" <<<"do not${scope#*[Dd]o not}") ;; esac
     for s in $forbidden; do
       s=${s%.}
       [ -n "$s" ] || continue
