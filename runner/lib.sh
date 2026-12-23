@@ -109,7 +109,7 @@ next_item() {
     function flush() { if (hl) { r = (t in rank) ? rank[t] : n + 1; if (!best || r < br) { best = hl; br = r } } hl = 0; t = "" }
     /^- \[ \] / { flush(); hl = NR; next }
     /^[^ \t]/   { flush(); next }
-    hl && tolower($0) ~ /^ +- *type: */ { v = $0; sub(/^ +- *[Tt]ype: */, "", v); gsub(/[ \t\r]+$/, "", v); t = tolower(v) }
+    hl && tolower($0) ~ /^[ \t]+- *type: */ { v = $0; sub(/^[ \t]+- *[Tt]ype: */, "", v); gsub(/[ \t\r]+$/, "", v); t = tolower(v) }
     END { flush(); print best }' "$QUEUE"
 }
 
@@ -119,7 +119,7 @@ open_count() { grep -c '^- \[ \] ' "$QUEUE" || true; }
 item_block() { awk -v s="$1" 'NR == s { print; next } NR > s { if (/^[ \t]/ || /^$/) print; else exit }' "$QUEUE"; }
 
 # field <key> < block: value of the first "  - key: value" line, case-insensitive.
-field() { sed -n "s/^ *- *$1: *//Ip" | head -n1 | tr -d '\r' | sed 's/ *$//'; }
+field() { sed -n "s/^[ \t]*- *$1: *//Ip" | head -n1 | tr -d '\r' | sed 's/ *$//'; }
 
 item_title() { head -n1 | sed 's/^- \[.\] //' | tr -d '\r'; }
 
