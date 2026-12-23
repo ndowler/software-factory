@@ -143,7 +143,7 @@ run_setup() {
   agent_pid=$! verify_pid=$!
   wait "$agent_pid" || src=$?
   agent_pid="" verify_pid=""
-  [ "$src" -eq 0 ] && return 0
+  [ "$src" -eq 0 ] && { setup_tree=$(git rev-parse 'HEAD^{tree}'); return 0; }
   # "soft": the attempt's own commit may have broken SETUP; the caller treats that as a failed attempt.
   [ "${1:-}" = soft ] && return 1
   finish SETUP_ERROR
@@ -304,6 +304,8 @@ while :; do
   # Ignored files the attempt left behind must not help the verifier pass; rebuild what SETUP provides.
   git clean -fdxq -e .loop/
   setup_ok=1; run_setup soft || setup_ok=0
+  # A tree SETUP already passed on cannot have broken it: that failure is infrastructure.
+  [ "$setup_ok" = 1 ] || [ "$(git rev-parse 'HEAD^{tree}')" != "$setup_tree" ] || finish SETUP_ERROR
   t_v=$SECONDS vrc=0
   if [ "$setup_ok" = 1 ]; then
     # Background + wait, so a stop during verification is handled at once (timeout leaves the terminal's process group).

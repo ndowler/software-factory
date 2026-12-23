@@ -26,6 +26,7 @@ One line of reasoning each. From the plan unless marked "build".
 - **Flags confirmed on CLI 2.1.296 (Nov 15).** Build: one Haiku call with `--permission-mode dontAsk --permission-prompts none --json-schema --append-system-prompt-file --max-budget-usd` returned `structured_output`, $0.005.
 - **Prompt lists the exact allowed commands; the script saves the verifier log as proof.** Build: live probe 1 (Nov 15) ran `cd ...; bash scripts/verify.sh > file` on its first call, was denied, and the run stopped `PERMISSION_DENIED` ($0.20). Probe 3 passed end to end: $0.11 implement, $0.36 review.
 - **Setup failure is `SETUP_ERROR`, not `GIT_ERROR`.** Build: probe 2 hit an `npm ci` EPERM caused by an orphaned `astro preview`; personalwebsite `scripts/proof.sh` now runs node directly and refuses a port that is already serving.
+- **A SETUP failure on a tree the attempt changed escalates; one on an unchanged tree is infrastructure and stops `SETUP_ERROR`.** Review of 845c81f2: compare `HEAD^{tree}` with the tree of the last passing SETUP.
 
 ## Nov 16, 2026: plug-in apps, worktrees, per-app locks
 
