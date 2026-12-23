@@ -397,6 +397,7 @@ while :; do
     agent_pid="" review_pid=""
     charge_review
     verdict=$(jq -r '.structured_output.verdict // "error"' "$ITEM_DIR/review.json" 2>/dev/null) || verdict=error
+    [ -n "$verdict" ] || verdict=error
     # No verdict means nobody looked: keep the item open and its work in abandoned.patch, never tick it.
     [ "$verdict" != error ] || { echo "    review=error, see $ITEM_DIR/review.err"; ge "$spent" "$cap" && finish BUDGET_USD; finish AGENT_ERROR; }
     jq -c --arg from "review of $id" '.structured_output.findings[]? | . + {type: "finding", from: $from}' "$ITEM_DIR/review.json" 2>/dev/null |
