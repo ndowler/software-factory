@@ -250,9 +250,15 @@ while :; do
     LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
     "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err" &
     agent_pid=$!
-    wait "$agent_pid" || true
+    rrc=0
+    wait "$agent_pid" || rrc=$?
     agent_pid=""
     rcost=$(jq -r '.total_cost_usd // 0' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=0
+    # Killed (timeout 124, SIGKILL 137) without a reported cost: charge the review's whole budget, as for impl.
+    if [ "$rrc" -ne 0 ] && ge 0 "${rcost:-0}"; then
+      read -r _ _ rcost <<<"$(role_route review)"
+      rcost=$(awk -v b="$rcost" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
+    fi
     verdict=$(jq -r '.structured_output.verdict // "error"' "$ITEM_DIR/review.json" 2>/dev/null) || verdict=error
     spent=$(add "$spent" "${rcost:-0}"); item_verify=$(add "$item_verify" "${rcost:-0}")
     jq -c --arg from "review of $id" '.structured_output.findings[]? | . + {type: "finding", from: $from}' "$ITEM_DIR/review.json" 2>/dev/null |
