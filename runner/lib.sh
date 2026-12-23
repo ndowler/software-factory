@@ -103,6 +103,7 @@ new_id() { printf '%s' "$*$RANDOM$(date +%s%N)" | sha1sum | cut -c1-8; }
 # done_when, proof, test, context, ambiguous, from). The script writes the format, so it never drifts.
 append_item() {
   local id; id=$(new_id "$1")
+  [ -s "$QUEUE" ] && [ -n "$(tail -c1 "$QUEUE")" ] && echo >> "$QUEUE"
   # Field text can come from an untrusted issue: a newline in it could forge an "- id:" or "- model:" line.
   jq -r --arg id "$id" 'map_values(if type == "string" then gsub("[\\r\\n]+"; " ") else . end) |
     "- [ ] \(.title)",
