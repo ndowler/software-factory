@@ -64,8 +64,16 @@ dispatch_one() {
   # A run killed outright left a checkpoint: cut its branch back to the last passed item and report it for review.
   recover_killed
   if [ -f "$DATA/pending/$REPO" ]; then
-    local br; br=$(cat "$DATA/pending/$REPO")
-    pending_resolved "$br" || { echo "$REPO: waiting for review of $br"; return; }
+    # One branch per line: every unresolved one keeps dispatch waiting.
+    local br left=""
+    while IFS= read -r br; do
+      [ -n "$br" ] || continue
+      pending_resolved "$br" || left="$left$br"$'\n'
+    done < "$DATA/pending/$REPO"
+    if [ -n "$left" ]; then
+      printf '%s' "$left" > "$DATA/pending/$REPO"
+      echo "$REPO: waiting for review of $(head -n1 <<<"$left")"; return
+    fi
     rm -f "$DATA/pending/$REPO"
   fi
   [ "$(open_count)" -gt 0 ] || { echo "$REPO: no open items"; return; }

@@ -176,7 +176,7 @@ cmd_status() {
     q=$DATA/queue/$a.md
     if [ -d "$DATA/locks/$a" ] && pid=$(cat "$DATA/locks/$a/pid" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; then st=running
     elif [ -f "$DATA/paused/$a" ]; then st="paused: $(cat "$DATA/paused/$a") (factory resume $a)"
-    elif [ -f "$DATA/pending/$a" ]; then st="review branch $(cat "$DATA/pending/$a")"
+    elif [ -f "$DATA/pending/$a" ]; then st="review branch $(paste -sd' ' "$DATA/pending/$a")"
     else st=idle; fi
     printf '%-20s %5s %5s %5s %5s  %s\n' "$a" \
       "$(cnt '^- \[ \] ' "$q")" "$(cnt '^- \[!\] ' "$q")" "$(cnt '^- \[x\] ' "$q")" "$(notes "$DATA/inbox/$a.md")" "$st"

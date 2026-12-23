@@ -70,7 +70,7 @@ finish() {
   if [ -n "$base_sha" ]; then
     commits=$(git rev-list --count "$base_sha..HEAD")
     if [ "$commits" -gt 0 ]; then
-      echo "$BRANCH" > "$DATA/pending/$REPO"
+      echo "$BRANCH" >> "$DATA/pending/$REPO"
       [ "$PUSH" = 1 ] && { open_pr "$stop" || notify "$REPO $RUN: push or PR failed"; }
     fi
     rm -f "$DATA/active/$REPO"

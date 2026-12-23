@@ -76,7 +76,7 @@ recover_killed() {
   git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq
   git -C "$WT" checkout -q --detach "$asha" &&
     git -C "$REPO_DIR" branch -q -f "$abr" "$asha" &&
-    echo "$abr" > "$DATA/pending/$REPO" && rm -f "$DATA/active/$REPO" &&
+    echo "$abr" >> "$DATA/pending/$REPO" && rm -f "$DATA/active/$REPO" &&
     echo "$REPO: recovered killed run's passed work on branch $abr, waiting for review"
 }
 
