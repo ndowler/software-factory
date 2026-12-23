@@ -25,7 +25,9 @@ load_repo() {
   local env; env=$(app_env "$REPO") || die "no app named '$REPO' (factory init inside the repo registers it)"
   [ -f "$env" ] || die "no $env"
   [ -f "$DATA/apps/$REPO" ] && REPO_DIR=$(cat "$DATA/apps/$REPO")
+  local iters=${MAX_ITERS-}  # the caller's MAX_ITERS (supervised start) beats the config's
   set -a; . "$env"; set +a
+  [ -n "$iters" ] && MAX_ITERS=$iters
   : "${REPO_DIR:?REPO_DIR missing in $env}" "${BASE_BRANCH:?BASE_BRANCH missing in $env}" \
     "${VERIFY:?VERIFY missing in $env: set the command that exits 0 when the repo is green}" "${ALLOW_TOOLS:?ALLOW_TOOLS missing in $env}"
   QUEUE=$DATA/queue/$REPO.md
