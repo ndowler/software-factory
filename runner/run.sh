@@ -270,7 +270,7 @@ while :; do
     [ "$f" = notes.md ] && ok=1
     scope=$(sed -E "s/(^|[[:space:](])[Dd][Oo]( +[Nn][Oo][Tt]|[Nn]'?[Tt]) /\1do not /g" <<<"$scope")
     for s in $(sed "s/[Dd]o not.*//; s/[][,;()\`'\"]/ /g" <<<"$scope"); do
-      s=${s//$'\001'/ }
+      s=${s//$'\001'/ }; s=${s#"${s%%[! ]*}"}; s=${s%"${s##*[! ]}"}
       [ "$f" = "$s" ] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
       s=${s%.}
@@ -281,7 +281,7 @@ while :; do
     forbidden=""
     case $scope in *[Dd]o\ not*) forbidden=$(sed -E "s/[Dd]o not +[A-Za-z]*/ /g; s/[][,;()\`'\"]/ /g" <<<"do not${scope#*[Dd]o not}") ;; esac
     for s in $forbidden; do
-      s=${s//$'\001'/ }
+      s=${s//$'\001'/ }; s=${s#"${s%%[! ]*}"}; s=${s%"${s##*[! ]}"}
       s=${s%.}
       [ -n "$s" ] || continue
       [ "$f" = "$s" ] && ok=0
