@@ -10,6 +10,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 intake() {
   # Phone notes: one paragraph per note. Writing the note is the approval.
   local inbox=$DATA/inbox/$REPO.md
+  # Notes left in a batch by a dispatch killed outright: queue the untriaged ones again.
+  local old
+  for old in "$DATA"/inbox/processed/????????-??????-"$REPO"/note-*.txt; do
+    [ -f "$old" ] || continue
+    grep -qxF "inbox:$(basename "$(dirname "$old")")/$(basename "$old")" "$DATA/seen/$REPO.txt" 2>/dev/null ||
+      { cat "$old"; echo; } >> "$inbox"
+    rm -f "$old"
+  done
   if [ -s "$inbox" ]; then
     local batch; batch=$DATA/inbox/processed/$(date +%Y%m%d-%H%M%S)-$REPO
     mkdir -p "$batch"; mv "$inbox" "$batch/inbox.md"
@@ -17,7 +25,7 @@ intake() {
     local notes=("$batch"/note-*.txt) i=0 n key
     # Cut off (closed terminal, kill): put back the note in flight and every later one.
     trap 'for ((; i < ${#notes[@]}; i++)); do n=${notes[i]}; [ -f "$n" ] || continue
-      grep -qxF "inbox:$(basename "$batch")/$(basename "$n")" "$DATA/seen/$REPO.txt" 2>/dev/null || { cat "$n"; echo; } >> "$inbox"; done; exit 143' HUP INT TERM
+      grep -qxF "inbox:$(basename "$batch")/$(basename "$n")" "$DATA/seen/$REPO.txt" 2>/dev/null || { cat "$n"; echo; } >> "$inbox"; rm -f "$n"; done; exit 143' HUP INT TERM
     for ((i = 0; i < ${#notes[@]}; i++)); do
       n=${notes[i]}
       [ -f "$n" ] || continue
@@ -25,6 +33,7 @@ intake() {
       triage_new "$key" "" < "$n"
       # Triage failed: put the note back so the next dispatch tries again.
       grep -qxF "$key" "$DATA/seen/$REPO.txt" || { cat "$n"; echo; } >> "$inbox"
+      rm -f "$n"
     done
     trap - HUP INT TERM
   fi
