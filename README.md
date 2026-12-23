@@ -110,7 +110,7 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 2. One `claude -p` call through `agent.sh`: pinned model ID, explicit effort, `acceptEdits`,
    `--permission-prompts none`, exact allowlist, per-item `--max-budget-usd`, wall-clock timeout, JSON out.
 3. Read the result: exit code, `is_error`, `permission_denials`, `total_cost_usd`, `subtype`.
-4. Drop uncommitted leftovers, so only committed work is judged.
+4. Drop uncommitted leftovers, so only committed work is judged. If the verifier passes after rewriting tracked files (`eslint --fix`, `prettier --write`), those edits are committed too, so the branch passes the check.
 5. Guards: `.loop/BLOCKED` stops the run; the guards judge the committed diff since the item started, so
    uncommitted edits are dropped rather than stopping the run. Any committed change to `PROTECT` paths or to
    an existing file under `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run. `PROTECT` and `PROTECT_EXISTING` are space-separated; a value containing a newline is split on newlines instead, so paths may contain spaces.

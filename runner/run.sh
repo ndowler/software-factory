@@ -342,6 +342,11 @@ while :; do
   vt=${VERIFY_TIMEOUT%[smhd]}
   case $VERIFY_TIMEOUT in *m) vt=$((${vt%.*} * 60));; *h) vt=$((${vt%.*} * 3600));; *d) vt=$((${vt%.*} * 86400));; *) vt=${vt%.*};; esac
   { [ "$vrc" -eq 124 ] || { [ "$vrc" -eq 137 ] && [ "$verify_s" -ge "$vt" ]; }; } && finish VERIFY_TIMEOUT
+  # A verifier that fixes files in place and exits 0 passed only on its own edits: commit them so the branch passes too.
+  if [ "$vrc" = 0 ] && ! git diff --quiet HEAD; then
+    git add -u
+    git -c user.name=factory -c user.email=factory@localhost commit -qm "$id: apply the verifier's in-place fixes" || vrc=1
+  fi
   proof_ok=0
   [ -d ".loop/artifacts/$id" ] && [ -n "$(find ".loop/artifacts/$id" -type f -print -quit)" ] && proof_ok=1
   echo "    committed=$committed verify_rc=$vrc (${verify_s}s) proof=$proof_ok"
