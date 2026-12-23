@@ -149,7 +149,11 @@ triage_new() {
   rm -f "$tmp"
 }
 
-log_row() { jq -cn "$@" >> "$DATA/runs.jsonl"; }
+log_row() {
+  # a truncated last row has no newline; start on a fresh line so this row stays parseable
+  [ -s "$DATA/runs.jsonl" ] && [ -n "$(tail -c1 "$DATA/runs.jsonl")" ] && echo >> "$DATA/runs.jsonl"
+  jq -cn "$@" >> "$DATA/runs.jsonl"
+}
 
 notify() {
   local msg="[factory] $*"
