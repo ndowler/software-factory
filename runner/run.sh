@@ -126,6 +126,16 @@ stop_agent() {
   case $agent_pid in "$impl_pid") charge_attempt ;; "$review_pid") charge_review ;; "$verify_pid") ;; *) charge_judges ;; esac
 }
 trap 'stop_agent; finish INTERRUPTED' INT TERM HUP
+# Background + wait, so a stop during setup is handled at once.
+run_setup() {
+  [ -n "${SETUP:-}" ] || return 0
+  local src=0
+  bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 &
+  agent_pid=$! verify_pid=$!
+  wait "$agent_pid" || src=$?
+  agent_pid="" verify_pid=""
+  [ "$src" -eq 0 ] || finish SETUP_ERROR
+}
 
 cd "$REPO_DIR" || die "no repo at $REPO_DIR"
 [ "$(open_count)" -gt 0 ] || finish NO_WORK
@@ -145,7 +155,7 @@ cd "$WT" || finish GIT_ERROR
 BRANCH=factory/$RUN
 git checkout -q -b "$BRANCH" "$start" || finish GIT_ERROR
 base_sha=$(git rev-parse HEAD)
-if [ -n "${SETUP:-}" ]; then bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 || finish SETUP_ERROR; fi
+run_setup
 cap=$(awk -v r="$MAX_USD_RUN" -v d="$DAILY_USD_CAP" -v s="$(spent_today)" 'BEGIN { l = d - s; printf "%.2f", (r < l) ? r : l }')
 ge 0 "$cap" && finish BUDGET_USD
 echo "=== run $RUN on $BRANCH from $start, budget \$$cap, $(open_count) open"
@@ -253,7 +263,7 @@ while :; do
 
   # Ignored files the attempt left behind must not help the verifier pass; rebuild what SETUP provides.
   git clean -fdxq -e .loop/
-  if [ -n "${SETUP:-}" ]; then bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 || finish SETUP_ERROR; fi
+  run_setup
   t_v=$SECONDS vrc=0
   # Background + wait, so a stop during verification is handled at once (timeout leaves the terminal's process group).
   timeout "$VERIFY_TIMEOUT" bash -c "$VERIFY" > "$ITEM_DIR/verify-$attempts.log" 2>&1 &
