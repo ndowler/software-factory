@@ -48,6 +48,13 @@ recover_killed() {
       '{kind: "item", ts: $ts, run: $run, repo: $repo, item: "", type: "", title: "", model: "", effort: "", outcome: "killed",
         attempts: 0, impl_cost_usd: $cost, verify_cost_usd: 0, cost_usd: $cost, duration_s: 0, verify_s: 0, verify_ok: false,
         review: "", fixes: "", sessions: []}' && rm -f "$f"
+    # finish() never ran: write the run row it would have, so reports count this run and its stop reason.
+    jq -Rn --arg run "$(basename "$f")" '[inputs | fromjson? | select(type == "object" and .kind == "item" and .run == $run)]' "$DATA/runs.jsonl" > "$f.items" &&
+    log_row --arg ts "$(date -Is)" --arg run "$(basename "$f")" --arg repo "$REPO" --slurpfile items "$f.items" \
+      '$items[0] as $i | {kind: "run", ts: $ts, run: $run, repo: $repo, stop: "KILLED", iterations: ($i | map(.attempts) | add // 0),
+        items_done: ($i | map(select(.outcome == "done")) | length), commits: ($i | map(select(.outcome == "done")) | length),
+        cost_usd: ($i | map(.cost_usd) | add // 0), duration_s: 0, branch: ("factory/" + $run)}'
+    rm -f "$f.items"
   done
   if [ ! -f "$DATA/active/$REPO" ]; then
     # Killed before any item passed: its uncommitted leftovers are the dead run's, not the operator's.
