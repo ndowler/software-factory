@@ -11,7 +11,7 @@ load_repo "${1:?usage: run.sh <repo-name>}"
 
 MAX_ITERS=${MAX_ITERS:-20}; MAX_ITEMS=${MAX_ITEMS:-10}; MAX_USD_RUN=${MAX_USD_RUN:-20}
 DAILY_USD_CAP=${DAILY_USD_CAP:-30}; VERIFY_TIMEOUT=${VERIFY_TIMEOUT:-15m}; PUSH=${PUSH:-0}
-PROTECT="${PROTECT:-$VERIFY} .factory/"; PROTECT_EXISTING=${PROTECT_EXISTING:-tests/}
+PROTECT=${PROTECT:-$VERIFY}; PROTECT_EXISTING=${PROTECT_EXISTING:-tests/}
 lock_app || { echo "$REPO: another run holds $DATA/locks/$REPO"; exit 0; }
 
 RUN=$(date +%Y%m%d-%H%M%S)-$REPO
@@ -243,7 +243,7 @@ while :; do
   changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u)
   # Pathspec lists are newline-separated when any path has a space, else space-separated.
   # shellcheck disable=SC2206
-  if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else p_all=($PROTECT); fi
+  if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else p_all=($PROTECT); fi; p_all+=(.factory/)
   # shellcheck disable=SC2206
   if [[ $PROTECT_EXISTING == *$'\n'* ]]; then mapfile -t p_old < <(printf '%s\n' "$PROTECT_EXISTING" | sed '/^$/d'); else p_old=($PROTECT_EXISTING); fi
   prot=$( { git -c core.quotePath=false diff --name-only "$item_start" -- "${p_all[@]}"; git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- "${p_old[@]}"; } | sort -u)
