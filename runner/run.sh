@@ -172,6 +172,7 @@ mkdir -p "$DATA/inflight"; echo 0 > "$DATA/inflight/$RUN"
 git checkout -q -b "$BRANCH" "$start" || finish GIT_ERROR
 base_sha=$(git rev-parse HEAD)
 run_setup
+git reset -q --hard HEAD
 set_cap() { cap=$(awk -v r="$MAX_USD_RUN" -v d="$DAILY_USD_CAP" -v s="$(spent_today "$RUN")" 'BEGIN { l = d - s; printf "%.2f", (r < l) ? r : l }'); }
 set_cap
 ge 0 "$cap" && finish BUDGET_USD
