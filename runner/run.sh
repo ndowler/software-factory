@@ -37,7 +37,7 @@ record_item() {
 # mark <x|!> <note>: set_state on the current item, found by id because the queue can change during a run.
 mark() { local l; l=$(line_of "$cur_id"); [ -n "$l" ] && set_state "$l" "$@"; }
 
-discard_to() { git add -A >/dev/null 2>&1; git diff --cached "$1" > "$2" 2>/dev/null; git reset -q --hard "$1"; git clean -fdq; }
+discard_to() { git add -A >/dev/null 2>&1; git diff --cached --binary "$1" > "$2" 2>/dev/null; git reset -q --hard "$1"; git clean -fdq; }
 
 open_pr() {
   git push -q -u origin "$BRANCH" || return 1

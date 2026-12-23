@@ -195,7 +195,7 @@ cmd_resume() {
   load_repo "$(app "${1:-}")" || exit 2
   if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 && [ -n "$(git -C "$WT" status --porcelain)" ]; then
     local p; p=$DATA/runs/resume-$(date +%Y%m%d-%H%M%S)-$REPO.patch
-    git -C "$WT" add -A && git -C "$WT" diff --cached > "$p" && git -C "$WT" reset -q --hard && git -C "$WT" clean -fdq
+    git -C "$WT" add -A && git -C "$WT" diff --cached --binary > "$p" && git -C "$WT" reset -q --hard && git -C "$WT" clean -fdq
     echo "Saved the worktree's leftover changes to $p and reset it"
   fi
   rm -f "$DATA/paused/$REPO"; echo "$REPO resumed"
