@@ -39,7 +39,11 @@ intake() {
 pending_resolved() {
   local br=$1
   if [ "${PUSH:-0}" = 1 ]; then
-    case $(gh pr view "$br" -R "$GH_REPO" --json state -q .state 2>/dev/null) in MERGED|CLOSED) return 0 ;; *) return 1 ;; esac
+    case $(gh pr view "$br" -R "$GH_REPO" --json state -q .state 2>/dev/null) in
+      MERGED|CLOSED) return 0 ;;
+      "") ;; # no PR (push or PR failed): resolved once the local branch is deleted
+      *) return 1 ;;
+    esac
   fi
   ! git -C "$REPO_DIR" rev-parse --verify -q "refs/heads/$br" >/dev/null
 }

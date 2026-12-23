@@ -142,7 +142,7 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 - Add work: `factory note "..."`, label an issue `agent-ready`, or add an item by hand with `factory queue`
   (format: `prompts/ITEM_TEMPLATE.md`).
 - Review: open the run's artifacts first, the diff second, then merge the PR (or delete the local branch when
-  `PUSH=0`). The dispatcher starts the next run only after that.
+  `PUSH=0`, or when a `PUSH=1` push or PR failed and no PR exists). The dispatcher starts the next run only after that.
 - Answer: `needs-human.md`, items marked `[!]` (fix the item, set it back to `[ ]`), paused apps (`factory status`
   says why; `factory resume` after the fix).
 - Supervised start: `MAX_ITERS=1 factory run personalwebsite`, read every diff, ten times, before cron.
