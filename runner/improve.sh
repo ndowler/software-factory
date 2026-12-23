@@ -31,6 +31,8 @@ git remote remove origin
 for k in user.name user.email; do git config "$k" "$(git -C "$FACTORY" config "$k")"; done
 
 # The clone is an app of its own factory. IMPROVE_LEFT is what remains of the total cap at the start of each fix.
+# On a busy machine the whole suite outlasts the two minutes an agent's shell command gets by default.
+export BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=600000
 gate="runner/improve.sh tests/test.sh tests/lib.sh tests/stub-claude.sh prompts/ judges/ schemas/ routing.json repos/ .github/"
 mkdir -p repos
 cat > repos/self.env <<EOF
