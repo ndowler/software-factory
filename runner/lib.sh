@@ -42,7 +42,7 @@ recover_killed() {
   local f c killed=
   for f in "$DATA/inflight/"????????-??????-"$REPO"; do
     [ -f "$f" ] || continue
-    killed=1
+    killed="$killed $(basename "$f")"
     c=$(cat "$f")
     log_row --arg ts "$(date -Is -r "$f")" --arg run "$(basename "$f")" --arg repo "$REPO" --argjson cost "${c:-0}" \
       '{kind: "item", ts: $ts, run: $run, repo: $repo, item: "", type: "", title: "", model: "", effort: "", outcome: "killed",
@@ -51,7 +51,19 @@ recover_killed() {
   done
   if [ ! -f "$DATA/active/$REPO" ]; then
     # Killed before any item passed: its uncommitted leftovers are the dead run's, not the operator's.
-    [ -n "$killed" ] && [ -d "$WT" ] && { git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq; }
+    if [ -n "$killed" ] && [ -d "$WT" ]; then
+      local base=$BASE_BRANCH mb patch
+      git -C "$WT" rev-parse -q --verify "origin/$BASE_BRANCH" >/dev/null && base=origin/$BASE_BRANCH
+      mkdir -p "$DATA/killed"
+      git -C "$WT" add -A >/dev/null 2>&1
+      patch=$DATA/killed/$(date +%Y%m%d-%H%M%S)-$REPO.patch
+      mb=$(git -C "$WT" merge-base HEAD "$base" 2>/dev/null) &&
+        git -C "$WT" diff --cached --binary "$mb" > "$patch" 2>/dev/null
+      [ -s "$patch" ] || rm -f "$patch"
+      git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq
+      git -C "$WT" checkout -q --detach &&
+        for f in $killed; do git -C "$REPO_DIR" branch -q -D "factory/$f" 2>/dev/null; done
+    fi
     return 0
   fi
   local abr asha; read -r abr asha < "$DATA/active/$REPO"
