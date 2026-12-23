@@ -74,7 +74,7 @@ detect() {
 
 cmd_init() {
   local root name cfg excl gh base setup="" verify="" tools="" protect=".factory/" tests_dir=tests/ s t sub_tests="" note=""
-  local d_setup d_verify d_tools
+  local d_setup d_verify d_tools NL=$'\n'  # PROTECT_EXISTING is newline-separated when a path has a space
   root=$(main_root "${1:-.}") || die "${1:-.} is not inside a git repo"
   name=$(printf '%s' "${2:-$(basename "$root")}" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '-')
   if [ -f "$DATA/apps/$name" ] && [ "$(cat "$DATA/apps/$name")" != "$root" ]; then
@@ -95,7 +95,7 @@ cmd_init() {
         verify="${verify:+$verify && }(cd $(q "$s") && $d_verify)"
         [ -n "$d_setup" ] && setup="${setup:+$setup && }(cd $(q "$s") && $d_setup)"
         tools="${tools:+$tools;}$d_tools"
-        for t in tests test __tests__ spec; do [ -d "$root/$s/$t" ] && sub_tests="${sub_tests:+$sub_tests }$s/$t/"; done
+        for t in tests test __tests__ spec; do [ -d "$root/$s/$t" ] && sub_tests="${sub_tests:+$sub_tests$NL}$s/$t/"; done
       done
     fi
     if [ -z "$verify" ]; then
@@ -112,7 +112,8 @@ cmd_init() {
     fi
     for s in tests/ test/ __tests__/ spec/; do [ -d "$s" ] && { tests_dir=$s; break; }; done
     if [ -n "$sub_tests" ]; then
-      [ -d "$tests_dir" ] && tests_dir="$tests_dir $sub_tests" || tests_dir=$sub_tests
+      [ -d "$tests_dir" ] && tests_dir="$tests_dir$NL$sub_tests" || tests_dir=$sub_tests
+      tests_dir=$tests_dir$NL  # trailing newline marks the newline-separated form
     fi
     base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
     [ -n "$base" ] || base=$(git branch --show-current); base=${base:-main}

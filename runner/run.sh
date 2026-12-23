@@ -241,8 +241,12 @@ while :; do
   if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
   # Guards: compare against the item's start, so tests added by an earlier attempt of this item stay editable.
   changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u)
-  # shellcheck disable=SC2086  # PROTECT holds space-separated pathspecs
-  prot=$( { git -c core.quotePath=false diff --name-only "$item_start" -- $PROTECT; git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- $PROTECT_EXISTING; } | sort -u)
+  # Pathspec lists are newline-separated when any path has a space, else space-separated.
+  # shellcheck disable=SC2206
+  if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else p_all=($PROTECT); fi
+  # shellcheck disable=SC2206
+  if [[ $PROTECT_EXISTING == *$'\n'* ]]; then mapfile -t p_old < <(printf '%s\n' "$PROTECT_EXISTING" | sed '/^$/d'); else p_old=($PROTECT_EXISTING); fi
+  prot=$( { git -c core.quotePath=false diff --name-only "$item_start" -- "${p_all[@]}"; git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- "${p_old[@]}"; } | sort -u)
   if [ -n "$prot" ]; then
     mark '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"

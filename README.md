@@ -113,7 +113,7 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 4. Drop uncommitted leftovers, so only committed work is judged.
 5. Guards: `.loop/BLOCKED` stops the run; the guards judge the committed diff since the item started, so
    uncommitted edits are dropped rather than stopping the run. Any committed change to `PROTECT` paths or to
-   an existing file under `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run.
+   an existing file under `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run. `PROTECT` and `PROTECT_EXISTING` are space-separated; a value containing a newline is split on newlines instead, so paths may contain spaces.
    Then run the verifier yourself and require saved proof in `.loop/artifacts/<id>/`.
 6. Pass: fresh-context review (findings become `finding` items), optional judges, tick the item, record a row.
    Fail: feed the failure into the next attempt one rung up (`sonnet` goes to `opus:medium`, then `high`,
