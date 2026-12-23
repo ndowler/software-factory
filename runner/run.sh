@@ -19,6 +19,8 @@ RUN_DIR=$DATA/runs/$RUN
 mkdir -p "$RUN_DIR"
 exec > >(tee -a "$RUN_DIR/run.log") 2>&1
 
+recover_killed
+
 spent=0 iters=0 done_items=0 stalls=0 in_item=0 base_sha="" cur_id="" t_run=$SECONDS
 
 record_item() {

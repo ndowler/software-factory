@@ -36,6 +36,17 @@ load_repo() {
   touch "$QUEUE" "$DATA/seen/$REPO.txt"
 }
 
+# recover_killed: a run killed outright left a checkpoint; cut its branch back to the last passed item and report it for review.
+recover_killed() {
+  [ -f "$DATA/active/$REPO" ] || return 0
+  local abr asha; read -r abr asha < "$DATA/active/$REPO"
+  git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq
+  git -C "$WT" checkout -q --detach "$asha" &&
+    git -C "$REPO_DIR" branch -q -f "$abr" "$asha" &&
+    echo "$abr" > "$DATA/pending/$REPO" && rm -f "$DATA/active/$REPO" &&
+    echo "$REPO: recovered killed run's passed work on branch $abr, waiting for review"
+}
+
 # lock_app [wait-seconds]: one process per app at a time, so apps run in parallel but never twice.
 # mkdir is atomic everywhere (flock is missing on Git for Windows); a lock whose pid is gone is stale.
 lock_app() {
