@@ -23,6 +23,9 @@ recover_killed
 
 spent=0 iters=0 done_items=0 stalls=0 in_item=0 base_sha="" cur_id="" t_run=$SECONDS
 
+# ckpt [extra]: the open item's spend so far (plus an attempt about to start), kept where a SIGKILL cannot lose it.
+ckpt() { mkdir -p "$DATA/inflight"; add "$(add "$item_impl" "$item_verify")" "${1:-0}" > "$DATA/inflight/$RUN"; }
+
 record_item() {
   in_item=0
   log_row --arg ts "$(date -Is)" --arg run "$RUN" --arg repo "$REPO" --arg item "$cur_id" --arg type "$type" \
@@ -33,7 +36,8 @@ record_item() {
     '{kind: "item", ts: $ts, run: $run, repo: $repo, item: $item, type: $type, title: $title, model: $model,
       effort: $effort, outcome: $outcome, attempts: $attempts, impl_cost_usd: $impl, verify_cost_usd: $verify,
       cost_usd: ($impl + $verify), duration_s: $dur, verify_s: $verify_s, verify_ok: ($verify_ok == "1"),
-      review: $review, fixes: $fixes, sessions: ($sessions | split(" ") | map(select(. != "")))}'
+      review: $review, fixes: $fixes, sessions: ($sessions | split(" ") | map(select(. != "")))}' &&
+    rm -f "$DATA/inflight/$RUN"
 }
 
 # mark <x|!> <note>: set_state on the current item, found by id because the queue can change during a run.
@@ -101,7 +105,7 @@ charge_attempt() {
   cost=${cost:-0} is_err=${is_err:-true} denials=${denials:-0}
   # Exited non-zero (timeout 124, SIGKILL 137) without reporting a cost: charge the attempt's whole budget so the caps cannot fail open.
   [ "$rc" -ne 0 ] && ge 0 "$cost" && cost=$budget
-  spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
+  spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"; ckpt
 }
 
 # Add the finished review's cost. Killed (timeout 124, SIGKILL 137) without a reported cost: its whole budget, as for impl.
@@ -111,10 +115,10 @@ charge_review() {
     read -r _ _ rcost <<<"$(role_route review)"
     rcost=$(awk -v b="$rcost" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
   fi
-  spent=$(add "$spent" "${rcost:-0}"); item_verify=$(add "$item_verify" "${rcost:-0}")
+  spent=$(add "$spent" "${rcost:-0}"); item_verify=$(add "$item_verify" "${rcost:-0}"); ckpt
 }
 # judge.sh prints its total even when it is stopped half way.
-charge_judges() { local c; c=$(cat "$ITEM_DIR/judge.out"); spent=$(add "$spent" "${c:-0}"); item_verify=$(add "$item_verify" "${c:-0}"); }
+charge_judges() { local c; c=$(cat "$ITEM_DIR/judge.out"); spent=$(add "$spent" "${c:-0}"); item_verify=$(add "$item_verify" "${c:-0}"); ckpt; }
 
 # Ctrl-C or kill: drop the unfinished item and stop like any other named failure.
 agent_pid=""
@@ -209,6 +213,7 @@ while :; do
 
   rc=0
   # Background + wait, so the INT/TERM trap runs at once instead of after the agent exits.
+  ckpt "$budget"
   ALLOW_FABLE=$allow_fable SYSTEM_FILE=$PWD/CLAUDE.md "$here/agent.sh" impl "$model" "$effort" "$budget" "$prompt" > "$ITEM_DIR/agent.out" &
   agent_pid=$! impl_pid=$!
   wait "$agent_pid" || rc=$?

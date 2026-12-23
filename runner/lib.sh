@@ -145,10 +145,15 @@ add() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.4f", a + b }'; }
 ge()  { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 
 # spent_today: dollars logged today across all rows except run summaries (which repeat item costs).
+# Plus the checkpoints ($DATA/inflight/<run>) of items still running or killed before record_item.
 spent_today() {
-  local today; today=$(date +%F)
-  [ -f "$DATA/runs.jsonl" ] || { echo 0; return; }
-  jq -Rn --arg d "$today" '[inputs | fromjson? | select(type == "object" and .kind != "run" and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl"
+  local today logged=0 f c; today=$(date +%F)
+  [ -f "$DATA/runs.jsonl" ] && logged=$(jq -Rn --arg d "$today" '[inputs | fromjson? | select(type == "object" and .kind != "run" and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl")
+  for f in "$DATA/inflight/$(date +%Y%m%d)"-*; do
+    [ -f "$f" ] || continue
+    c=$(cat "$f"); logged=$(add "$logged" "${c:-0}")
+  done
+  echo "$logged"
 }
 
 # triage_new <key> <forced-type> < raw text: triages each input once.
