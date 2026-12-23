@@ -4,7 +4,7 @@
 set -euo pipefail
 . "$(dirname "$0")/../runner/lib.sh"
 days=${1:-7}
-since=$(date -d "$days days ago" +%F)
+since=$(date -d "$days days ago" -Is)
 mkdir -p "$DATA/reports"
 out=$DATA/reports/weekly-$(date +%F).md
 [ -s "$DATA/runs.jsonl" ] || die "no runs yet in $DATA/runs.jsonl"
