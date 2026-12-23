@@ -225,13 +225,34 @@ cmd_watch() {
   done
 }
 
+# edit_queue <file>: edits a copy, then saves it over the live queue plus whatever intake appended meanwhile.
+edit_queue() {
+  local f=$1 snap work size rc=0
+  snap=$(mktemp); work=$(mktemp); cp "$f" "$snap"; cp "$f" "$work"
+  ${VISUAL:-$EDITOR} "$work" || rc=$?
+  size=$(wc -c < "$snap")
+  if cmp -s -n "$size" "$snap" "$f"; then
+    tail -c +$((size + 1)) "$f" > "$snap"
+    if [ -s "$snap" ]; then
+      [ -s "$work" ] && [ -n "$(tail -c1 "$work")" ] && echo >> "$work"
+      cat "$snap" >> "$work"
+    fi
+    cat "$work" > "$f"
+  else
+    echo "The queue changed in place while you edited it; your edit is saved at $work, merge it into $f by hand." >&2
+    rm -f "$snap"; return 1
+  fi
+  rm -f "$snap" "$work"
+  return $rc
+}
+
 cmd=${1:-help}; shift || true
 case $cmd in
   init)          cmd_init "$@" ;;
   status|ls)     cmd_status ;;
   note|add)      cmd_note "$@" ;;
   queue)         f=$DATA/queue/$(app "${1:-}").md || exit 2; mkdir -p "$DATA/queue"; touch "$f"
-                 if [ -n "${VISUAL:-${EDITOR:-}}" ]; then exec ${VISUAL:-$EDITOR} "$f"; else echo "$f"; echo "Item format: $FACTORY/prompts/ITEM_TEMPLATE.md"; fi ;;
+                 if [ -n "${VISUAL:-${EDITOR:-}}" ]; then edit_queue "$f"; else echo "$f"; echo "Item format: $FACTORY/prompts/ITEM_TEMPLATE.md"; fi ;;
   run)           a=$(app "${1:-}") || exit 2; exec "$R/run.sh" "$a" ;;
   dispatch)      exec "$R/dispatch.sh" "$@" ;;
   watch)         cmd_watch "$@" ;;
