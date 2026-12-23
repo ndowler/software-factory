@@ -195,6 +195,8 @@ spent_today() {
 triage_new() {
   local key=$1 forced=$2 tmp
   grep -qxF "$key" "$DATA/seen/$REPO.txt" && return 0
+  # Daily cap reached: leave the input unseen so a later dispatch triages it.
+  ge "$(spent_today)" "${DAILY_USD_CAP:-30}" && { echo "daily cap reached: $key not triaged" >&2; return 1; }
   tmp=$(mktemp); cat > "$tmp"
   "$FACTORY/runner/triage.sh" "$REPO" "$key" "$tmp" "$forced" && echo "$key" >> "$DATA/seen/$REPO.txt"
   rm -f "$tmp"

@@ -7,6 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 load_repo "$1"
 src=$2 raw=$3 forced=${4:-}
 read -r model effort budget <<<"$(role_route triage)"
+budget=$(awk -v b="$budget" -v d="${DAILY_USD_CAP:-30}" -v s="$(spent_today)" 'BEGIN { l = d - s; printf "%.4f", (b < l) ? b : l }')
 p=$(mktemp)
 { cat "$FACTORY/prompts/TRIAGE.md"; printf '\n## Source: %s\n\n' "$src"; cat "$raw"; } > "$p"
 cd "$REPO_DIR"
