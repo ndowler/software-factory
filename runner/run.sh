@@ -259,7 +259,10 @@ while :; do
   # Only committed work counts; anything left uncommitted is saved and dropped, so the guards judge what is kept.
   if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
   # Guards: compare against the item's start, so tests added by an earlier attempt of this item stay editable.
-  changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u)
+  # guard_scan [fix]: sets $prot and $outside. With "fix" it judges the verifier's uncommitted edits to tracked files.
+  guard_scan() {
+  if [ "${1:-}" = fix ]; then changed=$(git -c core.quotePath=false diff --no-renames --name-only HEAD)
+  else changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u); fi
   # Pathspec lists are newline-separated when any path has a space, else space-separated.
   # shellcheck disable=SC2206
   if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else p_all=($PROTECT); fi; p_all+=(.factory/)
@@ -273,15 +276,11 @@ while :; do
   while IFS= read -r pj; do
     [ -n "$pj" ] || continue
     s_old=$(git show "$item_start:$pj" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null)
-    s_new=$(git show "HEAD:$pj" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null)
+    if [ "${1:-}" = fix ]; then s_new=$(jq -S -c '.scripts // {}' "$pj" 2>/dev/null); else s_new=$(git show "HEAD:$pj" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null); fi
     [ "$s_old" = "$s_new" ] || prot=$(printf '%s\n%s(scripts)' "$prot" "$pj" | sed '/^$/d' | sort -u)
   done < <(git -c core.quotePath=false ls-tree -r --name-only "$item_start" | grep -E '(^|/)package\.json$' | grep -Ev '(^|/)node_modules/')
-  if [ -n "$prot" ]; then
-    mark '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
-    discard_to "$item_start" "$ITEM_DIR/guard.patch"
-    record_item guard; finish GUARD_PROTECTED
-  fi
   outside=""
+  [ -z "$prot" ] || return 0
   # Spaces inside a backtick code span are part of the path; shield them from word splitting.
   scope=$(awk -F'`' -v OFS='`' '{for(i=2;i<=NF;i+=2) gsub(/ /,"\001",$i)}1' <<<"$scope")
   # Route-group and dynamic-route folders such as app/(auth)/ and app/[slug]/ are part of the path: shield their brackets.
@@ -314,6 +313,13 @@ while :; do
     done
     [ "$ok" = 1 ] || outside="$outside $f"
   done <<<"$changed"
+  }
+  guard_scan
+  if [ -n "$prot" ]; then
+    mark '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
+    discard_to "$item_start" "$ITEM_DIR/guard.patch"
+    record_item guard; finish GUARD_PROTECTED
+  fi
   if [ -n "$outside" ]; then
     mark '!' "failed: changed paths outside Scope:$outside ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
@@ -345,8 +351,14 @@ while :; do
   { [ "$vrc" -eq 124 ] || { [ "$vrc" -eq 137 ] && [ "$verify_s" -ge "$vt" ]; }; } && finish VERIFY_TIMEOUT
   # A verifier that fixes files in place and exits 0 passed only on its own edits: commit them so the branch passes too.
   if [ "$vrc" = 0 ] && ! git diff --quiet HEAD; then
-    git add -u
-    git -c user.name=factory -c user.email=factory@localhost commit -qm "$id: apply the verifier's in-place fixes" || vrc=1
+    guard_scan fix
+    if [ -n "$prot$outside" ]; then
+      echo "factory: the verifier edited files the guards forbid, so its fixes are not committed:$(echo $prot $outside)" | tee -a "$ITEM_DIR/verify-$attempts.log"
+      vrc=1
+    else
+      git add -u
+      git -c user.name=factory -c user.email=factory@localhost commit -qm "$id: apply the verifier's in-place fixes" || vrc=1
+    fi
   fi
   proof_ok=0
   [ -d ".loop/artifacts/$id" ] && [ -n "$(find ".loop/artifacts/$id" -type f -print -quit)" ] && proof_ok=1
