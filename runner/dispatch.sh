@@ -27,7 +27,7 @@ intake() {
   if [ -s "$inbox" ]; then
     local batch; batch=$DATA/inbox/processed/$(date +%Y%m%d-%H%M%S)-$REPO
     mkdir -p "$batch"; touch "$batch/.triaging"; mv "$inbox" "$batch/inbox.md"
-    awk -v RS= -v d="$batch" '{ f = d "/note-" NR ".txt"; print > f; close(f) }' "$batch/inbox.md"
+    BATCH="$batch" awk -v RS= '{ f = ENVIRON["BATCH"] "/note-" NR ".txt"; print > f; close(f) }' "$batch/inbox.md"
     local notes=("$batch"/note-*.txt) i=0 n key
     # Cut off (closed terminal, kill): put back the note in flight and every later one.
     trap 'for ((; i < ${#notes[@]}; i++)); do n=${notes[i]}; [ -f "$n" ] || continue
