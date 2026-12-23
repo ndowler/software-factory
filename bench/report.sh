@@ -9,7 +9,7 @@ f=$DATA/bench.jsonl
 if [ "${1:-}" = --gate ]; then
   # Not "tee /dev/stderr": it truncates a log that stderr is redirected to, and fails when the user may not reopen it.
   out=$(jq -rs --arg b "$2" --arg n "$3" '
-    def rate(l): map(select(.label == l)) | group_by(.config) | map({key: .[0].config, value: (map(select(.pass)) | length) / length}) | from_entries;
+    def rate(l): map(select(.label == l)) | group_by(.config) | map({key: .[0].config, value: ((map(select(.pass)) | length) / length)}) | from_entries;
     rate($b) as $B | rate($n) as $N
     | [$B | keys[] | select($N[.] != null and $N[.] < $B[.]) | "\(.): \($B[.]) -> \($N[.])"]
     | if length > 0 then ("REGRESSION\n" + join("\n")) else "no regression" end' "$f")

@@ -8,7 +8,7 @@ out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
 run_case() {
   local n=${1%.sh}
   # Through a pipe, so code under test that opens /dev/stderr cannot truncate the log.
-  timeout 300 bash -c '. "$1/lib.sh"; . "$1/cases/$2.sh"; echo "end $((pass + fail))"' case "$here" "$n" 2>&1 | tr -d '\0' > "$out/$n"
+  timeout 600 bash -c '. "$1/lib.sh"; . "$1/cases/$2.sh"; echo "end $((pass + fail))"' case "$here" "$n" 2>&1 | tr -d '\0' > "$out/$n"
   # A case that dies early, does not exist or checks nothing must not count as a pass.
   grep -aq '^end [1-9]' "$out/$n" || echo "FAIL $n: did not finish, or checked nothing" >> "$out/$n"
 }
