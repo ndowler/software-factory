@@ -252,9 +252,9 @@ while :; do
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
     record_item guard; finish GUARD_PROTECTED
   fi
-  # shortcut: paths are split on whitespace; a repo with spaces in file names needs a NUL-separated loop.
   outside=""
-  for f in $changed; do
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
     ok=0
     [ "$f" = notes.md ] && ok=1
     scope=$(sed -E 's/[Dd][Oo] +[Nn][Oo][Tt]/do not/g' <<<"$scope")
@@ -275,7 +275,7 @@ while :; do
       [[ $s == */* || $s == *.* ]] && [[ $f == "$s"* ]] && ok=0
     done
     [ "$ok" = 1 ] || outside="$outside $f"
-  done
+  done <<<"$changed"
   if [ -n "$outside" ]; then
     mark '!' "failed: changed paths outside Scope:$outside ($RUN)"
     discard_to "$item_start" "$ITEM_DIR/guard.patch"
