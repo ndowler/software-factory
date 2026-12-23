@@ -80,6 +80,7 @@ finish() {
     git clean -fdxq -e .loop/
     [ "$commits" -gt 0 ] || git branch -q -D "$BRANCH"
   fi
+  rm -f "$DATA/inflight/$RUN"
   log_row --arg ts "$(date -Is)" --arg run "$RUN" --arg repo "$REPO" --arg stop "$stop" --arg branch "${BRANCH:-}" \
     --argjson iters "$iters" --argjson items "$done_items" --argjson commits "$commits" \
     --argjson cost "$spent" --argjson dur "$((SECONDS - t_run))" \
@@ -160,6 +161,8 @@ fi
 cd "$WT" || finish GIT_ERROR
 [ -z "$(git status --porcelain)" ] || finish DIRTY_TREE
 BRANCH=factory/$RUN
+# Checkpoint before the branch and SETUP, so a hard kill during SETUP is recovered like any killed run.
+mkdir -p "$DATA/inflight"; echo 0 > "$DATA/inflight/$RUN"
 git checkout -q -b "$BRANCH" "$start" || finish GIT_ERROR
 base_sha=$(git rev-parse HEAD)
 run_setup
