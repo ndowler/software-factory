@@ -50,6 +50,12 @@ recover_killed() {
   done
   [ -f "$DATA/active/$REPO" ] || return 0
   local abr asha; read -r abr asha < "$DATA/active/$REPO"
+  # Everything the killed item did past the last passed commit (committed or not) is saved before the reset.
+  mkdir -p "$DATA/killed"
+  git -C "$WT" add -A >/dev/null 2>&1
+  local patch; patch=$DATA/killed/$(date +%Y%m%d-%H%M%S)-$REPO.patch
+  git -C "$WT" diff --cached --binary "$asha" > "$patch" 2>/dev/null
+  [ -s "$patch" ] || rm -f "$patch"
   git -C "$WT" reset -q --hard; git -C "$WT" clean -fdq
   git -C "$WT" checkout -q --detach "$asha" &&
     git -C "$REPO_DIR" branch -q -f "$abr" "$asha" &&

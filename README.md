@@ -119,7 +119,7 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
    Fail: feed the failure into the next attempt one rung up (`sonnet` goes to `opus:medium`, then `high`,
    `xhigh`). Two attempts with no commit, or the ladder's end, marks the item `[!]` and stops `NO_PROGRESS`.
 7. Stop on `SUCCESS`, `ITEM_CAP` (10 items), budget, iteration cap, or any named failure. The branch
-   `factory/<run-id>` keeps only items that passed. With `PUSH=1` it becomes a PR. If a run is killed outright (power loss, OOM), the next dispatch cuts its branch back to the last passed item and reports that branch for review.
+   `factory/<run-id>` keeps only items that passed. With `PUSH=1` it becomes a PR. If a run is killed outright (power loss, OOM), the next dispatch cuts its branch back to the last passed item and reports that branch for review. The killed item's unfinished work is saved first to `$FACTORY_DATA/killed/<time>-<app>.patch`.
 
 ## Set up on a Linux host
 
