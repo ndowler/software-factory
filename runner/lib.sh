@@ -141,11 +141,15 @@ set_state() {
 }
 
 # line_of <id>: current line of the open item with this id (the queue may have been edited since it was picked).
+# With a block as $2, the open item with that exact text wins over earlier items sharing the id (equal titles).
 line_of() {
-  local l
+  local l first=""
   for l in $(awk '/^- \[ \] / { print NR }' "$QUEUE"); do
-    [ "$(item_block "$l" | item_id)" = "$1" ] && { echo "$l"; return; }
+    [ "$(item_block "$l" | item_id)" = "$1" ] || continue
+    [ -z "$first" ] && first=$l
+    [ -n "${2:-}" ] && [ "$(item_block "$l")" = "$2" ] && { echo "$l"; return; }
   done
+  echo "$first"
 }
 
 new_id() { printf '%s' "$*$RANDOM$(date +%s%N)" | sha1sum | cut -c1-8; }

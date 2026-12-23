@@ -21,7 +21,7 @@ exec > >(tee -a "$RUN_DIR/run.log") 2>&1
 
 recover_killed
 
-spent=0 iters=0 done_items=0 stalls=0 in_item=0 base_sha="" cur_id="" t_run=$SECONDS
+spent=0 iters=0 done_items=0 stalls=0 in_item=0 base_sha="" cur_id="" cur_block="" t_run=$SECONDS
 
 # ckpt [extra]: the open item's spend so far (plus an attempt about to start), kept where a SIGKILL cannot lose it.
 ckpt() { mkdir -p "$DATA/inflight"; add "$(add "$item_impl" "$item_verify")" "${1:-0}" > "$DATA/inflight/$RUN"; }
@@ -41,7 +41,7 @@ record_item() {
 }
 
 # mark <x|!> <note>: set_state on the current item, found by id because the queue can change during a run.
-mark() { local l; l=$(line_of "$cur_id"); [ -n "$l" ] && set_state "$l" "$@"; }
+mark() { local l; l=$(line_of "$cur_id" "$cur_block"); [ -n "$l" ] && set_state "$l" "$@"; }
 
 discard_to() { git add -A >/dev/null 2>&1; git diff --cached --binary "$1" > "$2" 2>/dev/null; git reset -q --hard "$1"; git clean -fdq; }
 
@@ -176,7 +176,7 @@ ge 0 "$cap" && finish BUDGET_USD
 echo "=== run $RUN on $BRANCH from $start, budget \$$cap, $(open_count) open"
 
 while :; do
-  line=""; [ -n "$cur_id" ] && line=$(line_of "$cur_id")
+  line=""; [ -n "$cur_id" ] && line=$(line_of "$cur_id" "$cur_block")
   [ -n "$line" ] || line=$(next_item)
   [ -n "$line" ] || finish SUCCESS
   [ "$iters" -ge "$MAX_ITERS" ] && finish MAX_ITERS
@@ -186,7 +186,7 @@ while :; do
   if [ "$id" != "$cur_id" ]; then
     # The item being retried left the queue (ticked or removed): drop its work and record it.
     [ -n "$cur_id" ] && { discard_to "$item_start" "$ITEM_DIR/abandoned.patch"; record_item aborted; }
-    cur_id=$id in_item=1 t_item=$SECONDS attempts=0 stalls=0 item_impl=0 item_verify=0 sessions="" verdict="" verify_ok="" verify_s=0
+    cur_id=$id cur_block=$block in_item=1 t_item=$SECONDS attempts=0 stalls=0 item_impl=0 item_verify=0 sessions="" verdict="" verify_ok="" verify_s=0
     item_start=$(git rev-parse HEAD)
     title=$(item_title <<<"$block"); type=$(field type <<<"$block"); type=${type:-feature}
     scope=$(field scope <<<"$block"); fixes=$(field fixes <<<"$block"); tag=$(field model <<<"$block")
