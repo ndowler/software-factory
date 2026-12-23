@@ -13,7 +13,7 @@ budget=$(awk -v b="$budget" -v l="${LEFT_USD:-$budget}" 'BEGIN { printf "%s", (b
   printf '\n## Artifacts (read them under .loop/artifacts/%s/)\n\n' "$id"
   ls -1 ".loop/artifacts/$id" 2>/dev/null | sed 's/^/- /'
   if [ -f ".loop/artifacts/$id/routes.txt" ]; then printf '\nroutes.txt:\n'; cat ".loop/artifacts/$id/routes.txt"; fi
-  printf '\n## Diff\n\n```diff\n'; git diff "$base" HEAD | head -c 200000; printf '\n```\n'
+  printf '\n## Diff\n\n```diff\n'; { git diff "$base" HEAD || true; } | head -c 200000 || true; printf '\n```\n'
 } > "$dir/review-prompt.md"
 # exec: a TERM sent to this script reaches timeout and the CLI directly.
 SCHEMA_FILE=$FACTORY/schemas/review.json SYSTEM_FILE=$PWD/CLAUDE.md \

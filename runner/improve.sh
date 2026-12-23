@@ -9,8 +9,9 @@
 # The tests stay, so the bar only goes up, and the next round runs on the improved runner. The loop works in a clone
 # under $FACTORY_DATA/improve/<id>; you get a branch improve/<id> to review. Agents cannot edit this script, existing
 # tests, prompts, routing or judges: whatever decides "better" is out of their reach.
-# Stop reasons: BAR_MET (every lens clean for IMPROVE_DRY rounds, nothing left open) | OPEN_FINDINGS (clean, but some
-#               findings could not be fixed) | BUDGET_USD MAX_ROUNDS AGENT_ERROR INTERRUPTED
+# A round is clean when every lens really looked, nothing was admitted and no code changed.
+# Stop reasons: BAR_MET (IMPROVE_DRY clean rounds in a row, nothing left open) | OPEN_FINDINGS (clean, but some findings
+#               or review follow-ups could not be fixed) | BUDGET_USD MAX_ROUNDS AGENT_ERROR INTERRUPTED
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -51,7 +52,13 @@ echo repos/self.env >> .git/info/exclude; echo .loop/ >> .git/info/exclude
 charge() { spent=$(add "$spent" "${1:-0}"); }
 left() { awk -v a="$usd" -v b="$spent" 'BEGIN { d = a - b; printf "%.2f", (d > 0 ? d : 0) }'; }
 count() { jq -s --arg s "$1" 'map(select(.status == $s)) | length' "$known"; }
-note() { jq -c --argjson r "$round" --arg s "$2" --arg w "$3" '. + {round: $r, status: $s, why: $w}' <<<"$1" >> "$known"; }
+# note <finding.json> <status> <why>: a finding has one row, so a later result replaces the earlier one.
+note() {
+  jq -c --arg p "$1" 'select(.file != $p)' "$known" > "$known.new"
+  jq -c --arg p "$1" --argjson r "$round" --arg s "$2" --arg w "$3" '. + {file: $p, round: $r, status: $s, why: $w}' "$1" >> "$known.new"
+  mv "$known.new" "$known"
+}
+queue_open() { cat "$inner/queue/self.md" 2>/dev/null | grep -c '^- \[ \]' || true; }
 
 finish() {
   trap - INT TERM; kill $(jobs -p) 2>/dev/null
@@ -60,6 +67,7 @@ finish() {
     printf 'Fixed %s, still open %s, thrown out %s.\n\n| Round | Lens | Finding | Status | Why |\n|---|---|---|---|---|\n' \
       "$(count fixed)" "$(count open)" "$(count rejected)"
     jq -r '"| \(.round) | \(.lens) | \(.title) | \(.status) | \(.why | gsub("[|\\n]"; " ") | .[0:200]) |"' "$known"
+    printf '\nItems still in the queue (`[!]` needs a person):\n\n'; grep '^- \[[ !]\]' "$inner/queue/self.md" 2>/dev/null || echo none
   } > "$dir/report.md"
   [ "$n" = 0 ] || git -C "$FACTORY" fetch -q "$ws" "$branch:$branch"
   log_row --arg ts "$(date -Is)" --arg run "$id" --arg stop "$stop" --argjson rounds "$round" --argjson commits "$n" \
@@ -102,6 +110,8 @@ hunt() {  # hunt <lens> <lens text> <budget>: find, prove, admit. Leaves one <n>
   (cd "$d/wt" && ALLOW_TOOLS="Read;Grep;Glob;Write;Edit;Bash(bash tests/test.sh *)" SCHEMA_FILE=$ws/schemas/find.json \
     AGENT_TIMEOUT=25m "$ws/runner/agent.sh" impl "$model" "$effort" "$budget" "$d/prompt.md") > "$d/find.out" 2> "$d/find.err"
   jq -e '.structured_output.findings' "$d/find.out" > /dev/null 2>&1 || { echo "    $1: finder gave no answer"; return; }
+  # Real hunts take 19 to 40 turns. "Nothing found" after a glance is not an answer.
+  jq -e '(.structured_output.findings | length) > 0 or .num_turns >= 10' "$d/find.out" > /dev/null || { echo "    $1: finder barely looked"; return; }
   touch "$d/answered"
   while read -r f; do
     n=$((n + 1)); c=$(jq -r .case <<<"$f"); f=$(jq -c --arg l "$1" '. + {lens: $l}' <<<"$f")
@@ -123,33 +133,41 @@ hunt() {  # hunt <lens> <lens text> <budget>: find, prove, admit. Leaves one <n>
   done < <(jq -c '.structured_output.findings[]' "$d/find.out")
 }
 
+work() {  # work [case]: one factory run on the open queue, kept if the case (default: the whole suite) then passes
+  local before br rc=1; before=$(git rev-parse HEAD)
+  export FACTORY_DATA=$inner; IMPROVE_LEFT=$(left); export IMPROVE_LEFT
+  "$ws/runner/run.sh" self 2>&1 | sed 's/^/      /'
+  charge "$(jq -s 'map(select(.kind == "run")) | last | .cost_usd // 0' "$inner/runs.jsonl")"
+  export FACTORY_DATA=$DATA
+  br=$(cat "$inner/pending/self" 2>/dev/null); rm -f "$inner/pending/self"
+  if [ -n "$br" ] && git merge -q --ff-only "$br" && { [ -z "${1:-}" ] || ! fails "$ws" "$1"; } && bash tests/test.sh ${1:+"$1"} > /dev/null 2>&1; then rc=0
+  else git reset -q --hard "$before"; fi
+  [ -z "$br" ] || git branch -q -D "$br"
+  return "$rc"
+}
+unpause() { if grep -q AGENT_ERROR "$inner/paused/self" 2>/dev/null; then finish AGENT_ERROR; fi; rm -f "$inner/paused/self"; }
+
 fix() {  # fix <finding.json>: commit the failing test, let the factory make it pass, keep both or neither
-  local f c t before br item
-  f=$(cat "$1"); c=$(jq -r .case <<<"$f"); t=${1%.json}.test; before=$(git rev-parse HEAD)
+  local f c before item qid
+  f=$(cat "$1"); c=$(jq -r .case <<<"$f"); before=$(git rev-parse HEAD)
   [ ! -f "tests/cases/$c.sh" ] || c=$c-$round
-  cp "$t" "tests/cases/$c.sh"; git add tests/cases && git commit -qm "test: $(jq -r .title <<<"$f")" || return
+  cp "${1%.json}.test" "tests/cases/$c.sh"; git add tests/cases && git commit -qm "test: $(jq -r .title <<<"$f")" || return
   if ! fails "$ws" "$c"; then
-    if bash tests/test.sh "$c" > /dev/null 2>&1; then note "$f" fixed "an earlier fix covers it; the test stays"
-    else git reset -q --hard "$before"; note "$f" rejected "its test is flaky"; fi
+    if bash tests/test.sh "$c" > /dev/null 2>&1; then note "$1" fixed "an earlier fix covers it; the test stays"
+    else git reset -q --hard "$before"; note "$1" rejected "its test is flaky"; fi
     return
   fi
   item=$(jq -c --arg c "$c" '{title, type: "bug", scope: "\(.scope), tests/cases/", context: "\(.cause) Promise: \(.promise) Harm: \(.harm)",
     done_when: "bash tests/test.sh \($c) passes; bash tests/test.sh exits 0", proof: "the output of bash tests/test.sh \($c)",
     test: "tests/cases/\($c).sh exists and fails now. Fix the root cause in the code, not the test."}' <<<"$f")
-  export FACTORY_DATA=$inner; IMPROVE_LEFT=$(left); export IMPROVE_LEFT
-  bash -c '. runner/lib.sh; load_repo self; append_item "$1"' _ "$item" > /dev/null
-  "$ws/runner/run.sh" self 2>&1 | sed 's/^/      /'
-  charge "$(jq -s 'map(select(.kind == "run")) | last | .cost_usd // 0' "$inner/runs.jsonl")"
-  export FACTORY_DATA=$DATA
-  br=$(cat "$inner/pending/self" 2>/dev/null); rm -f "$inner/pending/self"
-  if [ -n "$br" ] && git merge -q --ff-only "$br" && ! fails "$ws" "$c" && bash tests/test.sh "$c" > /dev/null 2>&1; then
-    note "$f" fixed "$(git rev-parse --short HEAD)"
+  qid=$(FACTORY_DATA=$inner bash -c '. runner/lib.sh; load_repo self; append_item "$1"' _ "$item")
+  if work "$c"; then note "$1" fixed "$(git rev-parse --short HEAD)"
   else
-    git reset -q --hard "$before"; note "$f" open "see $(ls -d "$inner"/runs/*/ | tail -n 1)run.log"
+    git reset -q --hard "$before"; note "$1" open "see $(ls -d "$inner"/runs/*/ | tail -n 1)run.log"
+    # Its test is gone until the next try, so no other item may pick this one up.
+    FACTORY_DATA=$inner bash -c '. runner/lib.sh; load_repo self; l=$(line_of "$1"); [ -z "$l" ] || set_state "$l" "!" "not fixed, tried again next round"' _ "$qid"
   fi
-  [ -z "$br" ] || git branch -q -D "$br"
-  if grep -q AGENT_ERROR "$inner/paused/self" 2>/dev/null; then finish AGENT_ERROR; fi
-  rm -f "$inner/paused/self"
+  unpause
 }
 
 echo "=== improve $id from $(git rev-parse --short HEAD), cap \$$usd"
@@ -165,6 +183,8 @@ while :; do
   ev=$(evidence); [ -z "$ev" ] || printf 'evidence|Real runs. These items and runs failed in the last week; find the factory defects behind them, not the defects of the product repos: %s\n' "$(head -c 60000 <<<"$ev" | tr '\r\n' '  ')" >> "$rd/lenses"
   lenses=$(grep -c . "$rd/lenses")
   share=$(awk -v l="$(left)" -v n="$lenses" 'BEGIN { printf "%.2f", l / n }')
+  # A finder with cents to spend gives up at once and reports "nothing found", so a round it cannot afford is not run.
+  ge "$share" "$(jq '.roles.find.budget_usd / 2' routing.json)" || { round=$((round - 1)); finish BUDGET_USD; }
   echo "=== round $round: $lenses lenses, \$$(left) left"
   while IFS='|' read -r name text; do
     mkdir -p "$rd/$name"; git worktree add -q --detach "$rd/$name/wt" "$branch" || continue
@@ -179,17 +199,20 @@ while :; do
   answered=$(ls "$rd"/*/answered 2>/dev/null | wc -l) admitted=0
   for f in "$rd"/*/[0-9].json; do
     [ -f "$f" ] || continue
-    if [ "$(jq -r .verdict "$f")" = admitted ]; then admitted=$((admitted + 1)); else note "$(cat "$f")" rejected "$(jq -r .reason "$f")"; fi
+    if [ "$(jq -r .verdict "$f")" = admitted ]; then admitted=$((admitted + 1)); else note "$f" rejected "$(jq -r .reason "$f")"; fi
   done
   echo "    $answered of $lenses lenses answered, $admitted findings admitted, \$$spent spent"
   [ "$answered" -gt 0 ] || finish AGENT_ERROR
-  for f in "$rd"/*/[0-9].json; do
-    [ -f "$f" ] && [ "$(jq -r .verdict "$f")" = admitted ] || continue
-    if ge "$spent" "$usd"; then note "$(cat "$f")" open "the budget ran out before it was tried"; continue; fi
+  before=$(git rev-parse HEAD)
+  # tr: jq on Windows ends its lines with a carriage return.
+  mapfile -t todo < <({ jq -r 'select(.status == "open") | .file' "$known"
+    for f in "$rd"/*/[0-9].json; do [ -f "$f" ] && jq -r --arg p "$f" 'select(.verdict == "admitted") | $p' "$f"; done; } | tr -d '\r')
+  for f in "${todo[@]}"; do
+    if ge "$spent" "$usd"; then note "$f" open "the budget ran out before it was tried"; continue; fi
     echo "  - $(jq -r '"[\(.lens)] \(.title)"' "$f")"
     fix "$f"
   done
-  # A lens that gave no answer proves nothing, so only a round where every lens answered can count as clean.
-  if [ "$admitted" -gt 0 ]; then dry=0; elif [ "$answered" = "$lenses" ]; then dry=$((dry + 1)); fi
-  if [ "$dry" -ge "$need" ]; then [ "$(count open)" = 0 ] && finish BAR_MET; finish OPEN_FINDINGS; fi
+  if [ "$(queue_open)" -gt 0 ] && ! ge "$spent" "$usd"; then echo "  - review follow-ups"; work; unpause; fi
+  if [ "$admitted" -gt 0 ] || [ "$(git rev-parse HEAD)" != "$before" ]; then dry=0; elif [ "$answered" = "$lenses" ]; then dry=$((dry + 1)); fi
+  if [ "$dry" -ge "$need" ]; then [ "$(count open)" = 0 ] && [ "$(queue_open)" = 0 ] && finish BAR_MET; finish OPEN_FINDINGS; fi
 done

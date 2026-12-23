@@ -101,11 +101,28 @@ charge_attempt() {
   spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
 }
 
+# Add the finished review's cost. Killed (timeout 124, SIGKILL 137) without a reported cost: its whole budget, as for impl.
+charge_review() {
+  local rcost; rcost=$(jq -r '.total_cost_usd // 0' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=0
+  if [ "$rrc" -ne 0 ] && ge 0 "${rcost:-0}"; then
+    read -r _ _ rcost <<<"$(role_route review)"
+    rcost=$(awk -v b="$rcost" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
+  fi
+  spent=$(add "$spent" "${rcost:-0}"); item_verify=$(add "$item_verify" "${rcost:-0}")
+}
+# judge.sh prints its total even when it is stopped half way.
+charge_judges() { local c; c=$(cat "$ITEM_DIR/judge.out"); spent=$(add "$spent" "${c:-0}"); item_verify=$(add "$item_verify" "${c:-0}"); }
+
 # Ctrl-C or kill: drop the unfinished item and stop like any other named failure.
 agent_pid=""
-impl_pid=""
-# timeout (exec'd by agent.sh) forwards TERM to the CLI. An impl attempt in flight is charged before finish records it.
-trap '[ -z "$agent_pid" ] || { kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; rc=$?; [ "$agent_pid" = "$impl_pid" ] && charge_attempt; }; finish INTERRUPTED' INT TERM HUP
+impl_pid="" review_pid=""
+# timeout (exec'd by agent.sh) forwards TERM to the CLI. The agent in flight is charged before finish records it.
+stop_agent() {
+  [ -n "$agent_pid" ] || return 0
+  kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; rc=$? rrc=$rc
+  case $agent_pid in "$impl_pid") charge_attempt ;; "$review_pid") charge_review ;; *) charge_judges ;; esac
+}
+trap 'stop_agent; finish INTERRUPTED' INT TERM HUP
 
 cd "$REPO_DIR" || die "no repo at $REPO_DIR"
 [ "$(open_count)" -gt 0 ] || finish NO_WORK
@@ -249,27 +266,23 @@ while :; do
     cp -r ".loop/artifacts/$id" "$ITEM_DIR/artifacts"
     LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
     "$here/review.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/review.json" 2>"$ITEM_DIR/review.err" &
-    agent_pid=$!
+    agent_pid=$! review_pid=$!
     rrc=0
     wait "$agent_pid" || rrc=$?
-    agent_pid=""
-    rcost=$(jq -r '.total_cost_usd // 0' "$ITEM_DIR/review.json" 2>/dev/null) || rcost=0
-    # Killed (timeout 124, SIGKILL 137) without a reported cost: charge the review's whole budget, as for impl.
-    if [ "$rrc" -ne 0 ] && ge 0 "${rcost:-0}"; then
-      read -r _ _ rcost <<<"$(role_route review)"
-      rcost=$(awk -v b="$rcost" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
-    fi
+    agent_pid="" review_pid=""
+    charge_review
     verdict=$(jq -r '.structured_output.verdict // "error"' "$ITEM_DIR/review.json" 2>/dev/null) || verdict=error
-    spent=$(add "$spent" "${rcost:-0}"); item_verify=$(add "$item_verify" "${rcost:-0}")
+    # No verdict means nobody looked: keep the item open and its work in abandoned.patch, never tick it.
+    [ "$verdict" != error ] || { echo "    review=error, see $ITEM_DIR/review.err"; ge "$spent" "$cap" && finish BUDGET_USD; finish AGENT_ERROR; }
     jq -c --arg from "review of $id" '.structured_output.findings[]? | . + {type: "finding", from: $from}' "$ITEM_DIR/review.json" 2>/dev/null |
       while read -r finding; do append_item "$finding" > /dev/null; done
     if [ "${JUDGES:-0}" = 1 ]; then
       LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
       "$here/judge.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/judge.out" &
       agent_pid=$!
-      wait "$agent_pid" && jcost=$(cat "$ITEM_DIR/judge.out") || jcost=0
+      wait "$agent_pid"
       agent_pid=""
-      spent=$(add "$spent" "${jcost:-0}"); item_verify=$(add "$item_verify" "${jcost:-0}")
+      charge_judges
     fi
     echo "    review=$verdict"
     mark x "done in $RUN, review $verdict"

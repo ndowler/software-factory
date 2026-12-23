@@ -8,7 +8,7 @@ dir=$1 id=$2 base=$3
 run=$(basename "$(dirname "$(dirname "$dir")")")
 read -r model effort budget <<<"$(role_route judge)"
 total=0 apid=""
-trap '[ -z "$apid" ] || { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; }; exit 143' INT TERM
+trap '[ -z "$apid" ] || { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; total=$(add "$total" "$jbudget"); }; echo "$total"; exit 143' INT TERM
 for j in "$FACTORY"/judges/*.md; do
   name=$(basename "$j" .md)
   jbudget=$(awk -v b="$budget" -v l="${LEFT_USD:-$budget}" -v t="$total" 'BEGIN { r = l - t; printf "%.4f", (b < r) ? b : r }')
