@@ -121,7 +121,7 @@ append_item() {
     "  - id: \($id)",
     "  - type: \(.type // "feature")",
     "  - Scope: \(.scope)",
-    (if .context then "  - Context: \(.context)" else empty end),
+    (if .context or .detail then "  - Context: \([.context, .detail] | map(select(.)) | join(" "))" else empty end),
     "  - Done when: \(.done_when)",
     "  - Proof: \(.proof // "the verifier output")",
     (if .test then "  - Test: \(.test)" else empty end),
