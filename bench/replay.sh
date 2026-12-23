@@ -23,8 +23,9 @@ for t in "$here"/tasks/*/; do
       out=$(cd "$wt" && SYSTEM_FILE=$wt/CLAUDE.md "$FACTORY/runner/agent.sh" impl "$model" "$effort" "${BENCH_BUDGET:-5}" "$p") || true
       pass=false
       (cd "$wt" && timeout "${VERIFY_TIMEOUT:-15m}" bash "$t/check.sh") > /dev/null 2>&1 && pass=true
+      cost=$(jq -r '.total_cost_usd // 0 | numbers' <<<"$out" 2>/dev/null); [ -n "$cost" ] || cost=0
       jq -cn --arg ts "$(date -Is)" --arg label "$label" --arg task "$task" --arg size "${SIZE:-medium}" --arg cfg "$cfg" \
-        --argjson pass "$pass" --argjson cost "$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null || echo 0)" \
+        --argjson pass "$pass" --argjson cost "$cost" \
         '{ts: $ts, label: $label, task: $task, size: $size, config: $cfg, pass: $pass, cost_usd: $cost}' | tee -a "$DATA/bench.jsonl"
       git -C "$REPO_DIR" worktree remove --force "$wt"; rm -f "$p"
     done )
