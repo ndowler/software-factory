@@ -14,13 +14,19 @@ intake() {
     local batch; batch=$DATA/inbox/processed/$(date +%Y%m%d-%H%M%S)-$REPO
     mkdir -p "$batch"; mv "$inbox" "$batch/inbox.md"
     awk -v RS= -v d="$batch" '{ f = d "/note-" NR ".txt"; print > f; close(f) }' "$batch/inbox.md"
-    for n in "$batch"/note-*.txt; do
+    local notes=("$batch"/note-*.txt) i=0 n key
+    # Cut off (closed terminal, kill): put back the note in flight and every later one.
+    trap 'for ((; i < ${#notes[@]}; i++)); do n=${notes[i]}; [ -f "$n" ] || continue
+      grep -qxF "inbox:$(basename "$batch")/$(basename "$n")" "$DATA/seen/$REPO.txt" 2>/dev/null || { cat "$n"; echo; } >> "$inbox"; done; exit 143' HUP INT TERM
+    for ((i = 0; i < ${#notes[@]}; i++)); do
+      n=${notes[i]}
       [ -f "$n" ] || continue
-      local key="inbox:$(basename "$batch")/$(basename "$n")"
+      key="inbox:$(basename "$batch")/$(basename "$n")"
       triage_new "$key" "" < "$n"
       # Triage failed: put the note back so the next dispatch tries again.
       grep -qxF "$key" "$DATA/seen/$REPO.txt" || { cat "$n"; echo; } >> "$inbox"
     done
+    trap - HUP INT TERM
   fi
   [ -n "${GH_REPO:-}" ] && command -v gh >/dev/null || return 0
   # Issues labelled agent-ready. Applying the label is the approval.
