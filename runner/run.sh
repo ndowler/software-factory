@@ -86,10 +86,26 @@ finish() {
   exit 1
 }
 
+# Read the finished impl attempt's output (rc, budget) and add its cost to the run and item totals.
+charge_attempt() {
+  out=$(cat "$ITEM_DIR/agent.out")
+  printf '%s\n' "$out" > "$ITEM_DIR/agent-$attempts.json"
+  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
+  is_err=$(jq -r '.is_error // false' <<<"$out" 2>/dev/null) || is_err=true
+  denials=$(jq -r '(.permission_denials // []) | length' <<<"$out" 2>/dev/null) || denials=0
+  subtype=$(jq -r '.subtype // ""' <<<"$out" 2>/dev/null) || subtype=""
+  sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
+  cost=${cost:-0} is_err=${is_err:-true} denials=${denials:-0}
+  # Exited non-zero (timeout 124, SIGKILL 137) without reporting a cost: charge the attempt's whole budget so the caps cannot fail open.
+  [ "$rc" -ne 0 ] && ge 0 "$cost" && cost=$budget
+  spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
+}
+
 # Ctrl-C or kill: drop the unfinished item and stop like any other named failure.
 agent_pid=""
-# timeout (exec'd by agent.sh) forwards TERM to the CLI.
-trap '[ -z "$agent_pid" ] || { kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; }; finish INTERRUPTED' INT TERM HUP
+impl_pid=""
+# timeout (exec'd by agent.sh) forwards TERM to the CLI. An impl attempt in flight is charged before finish records it.
+trap '[ -z "$agent_pid" ] || { kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; rc=$?; [ "$agent_pid" = "$impl_pid" ] && charge_attempt; }; finish INTERRUPTED' INT TERM HUP
 
 cd "$REPO_DIR" || die "no repo at $REPO_DIR"
 [ "$(open_count)" -gt 0 ] || finish NO_WORK
@@ -115,10 +131,10 @@ ge 0 "$cap" && finish BUDGET_USD
 echo "=== run $RUN on $BRANCH from $start, budget \$$cap, $(open_count) open"
 
 while :; do
-  [ "$iters" -ge "$MAX_ITERS" ] && finish MAX_ITERS
   line=""; [ -n "$cur_id" ] && line=$(line_of "$cur_id")
   [ -n "$line" ] || line=$(next_item)
   [ -n "$line" ] || finish SUCCESS
+  [ "$iters" -ge "$MAX_ITERS" ] && finish MAX_ITERS
   block=$(item_block "$line")
   id=$(item_id <<<"$block")
 
@@ -162,20 +178,10 @@ while :; do
   rc=0
   # Background + wait, so the INT/TERM trap runs at once instead of after the agent exits.
   ALLOW_FABLE=$allow_fable SYSTEM_FILE=$PWD/CLAUDE.md "$here/agent.sh" impl "$model" "$effort" "$budget" "$prompt" > "$ITEM_DIR/agent.out" &
-  agent_pid=$!
+  agent_pid=$! impl_pid=$!
   wait "$agent_pid" || rc=$?
-  agent_pid=""
-  out=$(cat "$ITEM_DIR/agent.out")
-  printf '%s\n' "$out" > "$ITEM_DIR/agent-$attempts.json"
-  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
-  is_err=$(jq -r '.is_error // false' <<<"$out" 2>/dev/null) || is_err=true
-  denials=$(jq -r '(.permission_denials // []) | length' <<<"$out" 2>/dev/null) || denials=0
-  subtype=$(jq -r '.subtype // ""' <<<"$out" 2>/dev/null) || subtype=""
-  sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
-  cost=${cost:-0} is_err=${is_err:-true} denials=${denials:-0}
-  # Exited non-zero (timeout 124, SIGKILL 137) without reporting a cost: charge the attempt's whole budget so the caps cannot fail open.
-  [ "$rc" -ne 0 ] && ge 0 "$cost" && cost=$budget
-  spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
+  agent_pid="" impl_pid=""
+  charge_attempt
   echo "    rc=$rc is_error=$is_err subtype=$subtype denials=$denials cost=$cost"
 
   # Hitting the item's dollar, turn or clock cap is a failed attempt (escalate), not a broken agent.
