@@ -26,7 +26,10 @@ check() {  # check <key> <type> <label> <command>
   { echo "$3 fails on $BASE_BRANCH at $sha (exit $rc). Last 120 lines of output:"; echo; tail -n 120 "$log.$1"; } |
     triage_new "$1:$sha" "$2"
 }
-[ -n "${SETUP:-}" ] && (cd "$wt" && bash -c "$SETUP") > "$log.setup" 2>&1
+if [ -n "${SETUP:-}" ] && ! (cd "$wt" && bash -c "$SETUP") > "$log.setup" 2>&1; then
+  echo "SETUP failed on $BASE_BRANCH at $sha; skipping tonight's checks (see $log.setup)"
+  exit 1
+fi
 check red red "The verifier" "$VERIFY"
 [ -n "${NIGHTLY:-}" ] && check nightly bug "The nightly checks" "$NIGHTLY"
 exit 0
