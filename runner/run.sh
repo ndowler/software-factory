@@ -160,6 +160,7 @@ while :; do
   denials=$(jq -r '(.permission_denials // []) | length' <<<"$out" 2>/dev/null) || denials=0
   subtype=$(jq -r '.subtype // ""' <<<"$out" 2>/dev/null) || subtype=""
   sid=$(jq -r '.session_id // ""' <<<"$out" 2>/dev/null) || sid=""
+  cost=${cost:-0} is_err=${is_err:-true} denials=${denials:-0}
   spent=$(add "$spent" "${cost:-0}"); item_impl=$(add "$item_impl" "${cost:-0}"); sessions="$sessions $sid"
   echo "    rc=$rc is_error=$is_err subtype=$subtype denials=$denials cost=$cost"
 
