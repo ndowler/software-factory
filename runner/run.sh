@@ -161,7 +161,8 @@ BRANCH=factory/$RUN
 git checkout -q -b "$BRANCH" "$start" || finish GIT_ERROR
 base_sha=$(git rev-parse HEAD)
 run_setup
-cap=$(awk -v r="$MAX_USD_RUN" -v d="$DAILY_USD_CAP" -v s="$(spent_today)" 'BEGIN { l = d - s; printf "%.2f", (r < l) ? r : l }')
+set_cap() { cap=$(awk -v r="$MAX_USD_RUN" -v d="$DAILY_USD_CAP" -v s="$(spent_today "$RUN")" 'BEGIN { l = d - s; printf "%.2f", (r < l) ? r : l }'); }
+set_cap
 ge 0 "$cap" && finish BUDGET_USD
 echo "=== run $RUN on $BRANCH from $start, budget \$$cap, $(open_count) open"
 
@@ -194,6 +195,7 @@ while :; do
   fi
 
   # An attempt never gets more than what is left under the run cap.
+  set_cap
   LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { printf "%.4f", c - s }'); export LEFT_USD
   ge 0 "$LEFT_USD" && finish BUDGET_USD
   budget=$(awk -v b="$budget" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')
@@ -304,6 +306,7 @@ while :; do
     git diff "$item_start" HEAD > "$ITEM_DIR/diff.patch"
     cp "$ITEM_DIR/verify-$attempts.log" ".loop/artifacts/$id/verify.log"
     cp -r ".loop/artifacts/$id" "$ITEM_DIR/artifacts"
+    set_cap
     LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
     read -r _ _ rbudget <<<"$(role_route review)"
     ckpt "$(awk -v b="$rbudget" -v l="$LEFT_USD" 'BEGIN { printf "%s", (b < l) ? b : l }')"
@@ -319,6 +322,7 @@ while :; do
     jq -c --arg from "review of $id" '.structured_output.findings[]? | . + {type: "finding", from: $from}' "$ITEM_DIR/review.json" 2>/dev/null |
       while read -r finding; do append_item "$finding" > /dev/null; done
     if [ "${JUDGES:-0}" = 1 ]; then
+      set_cap
       LEFT_USD=$(awk -v c="$cap" -v s="$spent" 'BEGIN { l = c - s; printf "%.4f", (l > 0) ? l : 0 }'); export LEFT_USD
       ckpt "$LEFT_USD"
       "$here/judge.sh" "$ITEM_DIR" "$id" "$item_start" > "$ITEM_DIR/judge.out" &
@@ -348,5 +352,6 @@ while :; do
     fi
     model=${nxt%%:*} effort=${nxt#*:} budget=$(jq -r .escalate_budget_usd "$ROUTING")
   fi
+  set_cap
   ge "$spent" "$cap" && finish BUDGET_USD
 done

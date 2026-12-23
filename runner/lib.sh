@@ -181,9 +181,11 @@ ge()  { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 # Plus the checkpoints ($DATA/inflight/<run>) of items still running or killed before record_item.
 spent_today() {
   local today logged=0 f c; today=$(date +%F)
-  [ -f "$DATA/runs.jsonl" ] && logged=$(jq -Rn --arg d "$today" '[inputs | fromjson? | select(type == "object" and .kind != "run" and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl")
+  # $1 (optional): a run id whose own spend is left out.
+  [ -f "$DATA/runs.jsonl" ] && logged=$(jq -Rn --arg d "$today" --arg x "${1:-}" '[inputs | fromjson? | select(type == "object" and .kind != "run" and .run != $x and ((.ts // "") | startswith($d))) | .cost_usd // 0] | add // 0' "$DATA/runs.jsonl")
   # by mtime: a run started before midnight and killed after it still spent today
   while IFS= read -r f; do
+    [ -n "${1:-}" ] && [ "${f##*/}" = "$1" ] && continue
     c=$(cat "$f"); logged=$(add "$logged" "${c:-0}")
   done < <(find "$DATA/inflight" -maxdepth 1 -type f -newermt "$today" 2>/dev/null)
   echo "$logged"
