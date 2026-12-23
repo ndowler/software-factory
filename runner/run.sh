@@ -65,6 +65,7 @@ Review the artifacts first: \`$RUN_DIR/items/<item>/artifacts/\`, then the diff.
 
 finish() {
   local stop=$1 commits=0
+  trap '' INT TERM HUP
   # Never leave a half-done item on the branch.
   [ "$in_item" = 1 ] && { discard_to "$item_start" "$ITEM_DIR/abandoned.patch"; record_item aborted; }
   if [ -n "$base_sha" ]; then
