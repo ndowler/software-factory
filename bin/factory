@@ -186,7 +186,8 @@ cmd_note() {
   a=$(app "$a") || exit 2
   local text="$*"; [ -n "$text" ] || text=$(cat)
   [ -n "${text// }" ] || die "empty note"
-  mkdir -p "$DATA/inbox"; printf '%s\n\n' "$text" >> "$DATA/inbox/$a.md"
+  # One note = one paragraph: drop blank lines inside the text so intake and status see a single note.
+  mkdir -p "$DATA/inbox"; printf '%s\n\n' "$(printf '%s\n' "$text" | awk 'NF')" >> "$DATA/inbox/$a.md"
   echo "Noted for $a. Triage runs on the next dispatch (factory dispatch $a to do it now)."
 }
 
