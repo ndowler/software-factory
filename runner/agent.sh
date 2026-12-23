@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The only file that knows the Claude Code CLI and its flags.
 #   agent.sh <impl|read> <model> <effort> <budget-usd> <prompt-file>
-# Prints the CLI's JSON result on stdout. Exit code is the CLI's; 124 means the wall-clock timeout hit.
+# Prints the CLI's JSON result on stdout. Exit code is the CLI's; 124 means the wall-clock timeout hit; 137 after that long means it also needed SIGKILL.
 # Env: ALLOW_TOOLS   impl only: ';'-separated permission rules, e.g. "Read;Edit;Bash(npm test)"
 #      SCHEMA_FILE   JSON Schema for structured output (lands in .structured_output)
 #      SYSTEM_FILE   appended to the system prompt (CLAUDE.md, so --bare runs keep the repo rules)

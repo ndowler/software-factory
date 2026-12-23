@@ -228,6 +228,7 @@ while :; do
   rc=0
   # Background + wait, so the INT/TERM trap runs at once instead of after the agent exits.
   ckpt "$budget"
+  t_agent=$SECONDS
   ALLOW_FABLE=$allow_fable SYSTEM_FILE=$PWD/CLAUDE.md "$here/agent.sh" impl "$model" "$effort" "$budget" "$prompt" > "$ITEM_DIR/agent.out" &
   agent_pid=$! impl_pid=$!
   wait "$agent_pid" || rc=$?
@@ -237,7 +238,11 @@ while :; do
 
   # Hitting the item's dollar, turn or clock cap is a failed attempt (escalate), not a broken agent.
   capped=0
+  # timeout exits 137 when it had to SIGKILL after the clock ran out; an earlier 137 is a real kill.
+  at=${AGENT_TIMEOUT:-45m} at_n=${AGENT_TIMEOUT:-45m}; at_n=${at_n%[smhd]}
+  case $at in *m) at_n=$((${at_n%.*} * 60));; *h) at_n=$((${at_n%.*} * 3600));; *d) at_n=$((${at_n%.*} * 86400));; *) at_n=${at_n%.*};; esac
   [[ $subtype == error_max* || $rc -eq 124 ]] && capped=1
+  { [ "$rc" -eq 137 ] && [ $((SECONDS - t_agent)) -ge "$at_n" ]; } && capped=1
   if [ "$capped" = 0 ]; then
     { [ "$rc" -eq 0 ] && [ "$is_err" = false ]; } || finish AGENT_ERROR
   fi
