@@ -10,3 +10,4 @@ check "review finding queued and done"           grep -q '^- \[x\] Handle the em
 check "three done item rows"                     [ "$(rows 'select(.kind == "item" and .outcome == "done")')" = 3 ]
 check "verification spend recorded"              [ "$(jq -s '[.[] | select(.kind == "item") | .verify_cost_usd] | add * 100 | round' "$T/data/runs.jsonl")" = 90 ]
 check "branch kept with 3 commits, back on main" bash -c "cd '$R' && [ \$(git rev-list --count main..\$(cat '$T/data/pending/t')) = 3 ] && [ \$(git branch --show-current) = main ]"
+check "agents load no personal plugins or MCP"     bash -c "head -n1 '$T/stub/calls.log' | grep -q -- '--setting-sources project --strict-mcp-config'"

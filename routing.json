@@ -19,6 +19,7 @@
     "review":  { "model": "opus",  "effort": "high",   "budget_usd": 2 },
     "triage":  { "model": "haiku", "effort": "medium", "budget_usd": 0.25 },
     "judge":   { "model": "haiku", "effort": "medium", "budget_usd": 0.25 },
-    "improve": { "model": "opus",  "effort": "high",   "budget_usd": 5 }
+    "find":    { "model": "opus",  "effort": "high",   "budget_usd": 3 },
+    "admit":   { "model": "opus",  "effort": "medium", "budget_usd": 0.75 }
   }
 }

@@ -1,0 +1,8 @@
+{"type":"object","additionalProperties":false,"required":["findings"],"properties":{
+"findings":{"type":"array","maxItems":3,"items":{"type":"object","additionalProperties":false,"required":["title","case","promise","harm","cause","scope"],"properties":{
+"title":{"type":"string","description":"One outcome, starting with a verb: what the fix achieves."},
+"case":{"type":"string","description":"Name of the new test: the file is tests/cases/<case>.sh"},
+"promise":{"type":"string","description":"The promise that is broken, quoted, with its file."},
+"harm":{"type":"string","description":"Who gets hurt and how, in one or two sentences."},
+"cause":{"type":"string","description":"Root cause with file and line."},
+"scope":{"type":"string","description":"Comma-separated code and doc paths the fix may change."}}}}}}

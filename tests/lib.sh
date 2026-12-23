@@ -3,6 +3,9 @@
 #   item <title> <type> ...     queue an item;  plan <scenario ...>  what the stub does on each call
 #   run                         one factory run, output in $LOG;  check "<promise>" <command ...>  one assertion
 set -uo pipefail
+# The suite is also the VERIFY of an improve.sh run, whose exported config must not leak into the runs under test.
+unset "${!FACTORY_@}" MAX_ITERS MAX_ITEMS MAX_USD_RUN DAILY_USD_CAP VERIFY_TIMEOUT AGENT_TIMEOUT PUSH JUDGES RUN_HOURS \
+  REPO_DIR BASE_BRANCH GH_REPO SETUP VERIFY PROOF NIGHTLY PROTECT PROTECT_EXISTING ALLOW_TOOLS NOTIFY_CMD AGENT_BARE
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -51,3 +54,13 @@ run()     { "$T/runner/run.sh" t > "$LOG" 2>&1; }
 stop_is() { grep -q "STOP_REASON=$1 " "$LOG"; }
 rows()    { jq -s "[.[] | $1] | length" "$T/data/runs.jsonl"; }
 item_dir() { ls -d "$T"/data/runs/*/items/* | head -n1; }
+# improve_setup <name> <fixes|fails|silent>: a factory in git at $T/f with a planted defect, two lenses and a one-case suite.
+improve_setup() {
+  T=$TMP/$1; mkdir -p "$T/stub" "$T/f/tests/cases"; LOG=$T/out.log
+  export FACTORY_DATA=$T/data STUB_DIR=$T/stub CLAUDE_BIN=$SRC/tests/stub-improve.sh
+  mkdir -p "$T/data"; echo "$2" > "$T/stub/mode"
+  cp -r "$SRC/bin" "$SRC/runner" "$SRC/prompts" "$SRC/schemas" "$SRC/judges" "$SRC/routing.json" "$SRC/README.md" "$T/f/"
+  cp "$SRC"/tests/*.sh "$T/f/tests/"; echo 'check "suite works" true' > "$T/f/tests/cases/base.sh"
+  printf 'one|first\ntwo|second\n' > "$T/f/prompts/lenses.txt"; echo x > "$T/f/runner/BUG"
+  (cd "$T/f" && git init -q -b main && git config user.email t@t && git config user.name t && git config core.autocrlf false && git add -A && git commit -qm init)
+}

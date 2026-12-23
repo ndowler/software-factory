@@ -28,7 +28,9 @@ case ${FACTORY_AUTH:-oauth} in
 esac
 
 args=(-p --model "$model" --effort "$effort" --max-budget-usd "$budget"
-      --output-format json --permission-prompts none)
+      --output-format json --permission-prompts none
+      # Without these, your own plugins, hooks and MCP servers load into every call (measured: 217k tokens, $0.22).
+      --setting-sources project --strict-mcp-config)
 case $role in
   impl)
     IFS=';' read -ra rules <<<"${ALLOW_TOOLS:?ALLOW_TOOLS is required for impl}"
