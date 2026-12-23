@@ -305,7 +305,7 @@ while :; do
   verify_s=$((SECONDS - t_v))
   [ "$vrc" -eq 124 ] && finish VERIFY_TIMEOUT
   proof_ok=0
-  [ -d ".loop/artifacts/$id" ] && [ -n "$(ls -A ".loop/artifacts/$id")" ] && proof_ok=1
+  [ -d ".loop/artifacts/$id" ] && [ -n "$(find ".loop/artifacts/$id" -type f -print -quit)" ] && proof_ok=1
   echo "    committed=$committed verify_rc=$vrc (${verify_s}s) proof=$proof_ok"
 
   if [ "$committed" = 1 ] && [ "$vrc" = 0 ] && [ "$proof_ok" = 1 ] && [ "$capped" = 0 ]; then
