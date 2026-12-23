@@ -116,12 +116,12 @@ charge_judges() { local c; c=$(cat "$ITEM_DIR/judge.out"); spent=$(add "$spent" 
 
 # Ctrl-C or kill: drop the unfinished item and stop like any other named failure.
 agent_pid=""
-impl_pid="" review_pid=""
+impl_pid="" review_pid="" verify_pid=""
 # timeout (exec'd by agent.sh) forwards TERM to the CLI. The agent in flight is charged before finish records it.
 stop_agent() {
   [ -n "$agent_pid" ] || return 0
   kill -TERM "$agent_pid" 2>/dev/null; wait "$agent_pid" 2>/dev/null; rc=$? rrc=$rc
-  case $agent_pid in "$impl_pid") charge_attempt ;; "$review_pid") charge_review ;; *) charge_judges ;; esac
+  case $agent_pid in "$impl_pid") charge_attempt ;; "$review_pid") charge_review ;; "$verify_pid") ;; *) charge_judges ;; esac
 }
 trap 'stop_agent; finish INTERRUPTED' INT TERM HUP
 
@@ -253,7 +253,11 @@ while :; do
   git clean -fdxq -e .loop/
   if [ -n "${SETUP:-}" ]; then bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 || finish SETUP_ERROR; fi
   t_v=$SECONDS vrc=0
-  timeout "$VERIFY_TIMEOUT" bash -c "$VERIFY" > "$ITEM_DIR/verify-$attempts.log" 2>&1 || vrc=$?
+  # Background + wait, so a stop during verification is handled at once (timeout leaves the terminal's process group).
+  timeout "$VERIFY_TIMEOUT" bash -c "$VERIFY" > "$ITEM_DIR/verify-$attempts.log" 2>&1 &
+  agent_pid=$! verify_pid=$!
+  wait "$agent_pid" || vrc=$?
+  agent_pid="" verify_pid=""
   verify_s=$((SECONDS - t_v))
   [ "$vrc" -eq 124 ] && finish VERIFY_TIMEOUT
   proof_ok=0
