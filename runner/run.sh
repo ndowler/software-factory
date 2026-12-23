@@ -76,6 +76,8 @@ finish() {
     fi
     rm -f "$DATA/active/$REPO"
     # Detached, so the factory worktree never holds a branch you want to check out yourself.
+    # The verifier may have rewritten tracked files in place; those edits would block the detach.
+    git reset -q --hard HEAD
     git checkout -q --detach "$start"
     # SETUP output (lockfiles, installs) is the factory's own; leaving it would pause the next run as DIRTY_TREE.
     git clean -fdxq -e .loop/
