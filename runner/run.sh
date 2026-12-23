@@ -304,6 +304,7 @@ while :; do
       s=${s//$'\001'/ }; unshield; s=${s#"${s%%[! ]*}"}; s=${s%"${s##*[! ]}"}
       while [[ $s == ./?* ]]; do s=${s#./}; done
       [ "$f" = "$s" ] && ok=1
+      [ -n "$s" ] && [[ $f == "$s"/* ]] && ok=1
       [[ $s == */* || $s == *.* ]] || continue
       s=${s%.}
       [ -n "$s" ] || continue
