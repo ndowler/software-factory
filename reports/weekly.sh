@@ -4,11 +4,12 @@
 set -euo pipefail
 . "$(dirname "$0")/../runner/lib.sh"
 days=${1:-7}
-since=$(date -d "$days days ago" +%F)
+since=$(date -d "$days days ago" -Is)
 mkdir -p "$DATA/reports"
 out=$DATA/reports/weekly-$(date +%F).md
 [ -s "$DATA/runs.jsonl" ] || die "no runs yet in $DATA/runs.jsonl"
-jq -rs --arg since "$since" --arg days "$days" '
+jq -Rrn --arg since "$since" --arg days "$days" '
+  [inputs | fromjson?] |
   def r2: . * 100 | round / 100;
   def pct(a; b): if b > 0 then (a / b * 100 | round | tostring) + "%" else "n/a" end;
   . as $all

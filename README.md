@@ -8,8 +8,10 @@ and every run is logged with its cost and a named stop reason.
 
 **What is proven.** The main runner paths are tested against a stub in place of the `claude` CLI. `DECISIONS.md` also
 records one live end-to-end item on Nov 15, 2026 ($0.11 to implement, $0.36 to review), after two live probes that
-failed and led to fixes. **What is not.** The judges are uncalibrated, no benchmark tasks have been picked, and the
-self-improvement job is switched off. See [Phase status](#phase-status).
+failed and led to fixes. On Dec 22-23, 2026 the self-improvement loop ran on this repo (12 rounds, about $134): 83
+defects fixed, each with a test that failed before the fix. **What is not.** That loop was stopped by hand while it still
+found five or six defects a round, so expect more. The judges are uncalibrated, no benchmark tasks have been picked, and
+the weekly self-improvement job is switched off. See [Phase status](#phase-status).
 
 **Run the tests** (no tokens, no `claude` login; needs bash, `git` and `jq`; on Windows use Git Bash):
 
@@ -22,7 +24,7 @@ bash tests/test.sh
 Plan: `software-factory-plan.md` (Nov 15, 2026). Choices made while building it: `DECISIONS.md`.
 
 You keep three gates: what enters the queue (the `agent-ready` label, your inbox notes), what merges into a
-product repo (one PR per run), and what merges here (improve PRs, after the benchmark gate).
+product repo (one PR per run), and what merges here (branches from `runner/improve.sh`).
 
 ## Before you run it
 
@@ -87,14 +89,14 @@ Machine-wide settings (`FACTORY_DATA`, `FACTORY_AUTH`, `FACTORY_AUTH_ENV`, `NOTI
 | `runner/weekly-items.sh` | Weekly upkeep items: dependency bumps, notes to tests, dead code |
 | `runner/judge.sh`, `judges/` | Phase 6: one prompt per failure mode, results in `scores.jsonl`; `judges/calibrate.sh` vs your grades |
 | `bench/` | Phase 7: `replay.sh` past tasks across configs, `report.sh` tables and `--gate` |
-| `runner/improve.sh` | Phase 8: weekly agent proposes factory changes with counts and run IDs |
+| `runner/improve.sh` | Phase 8: the factory fixes itself. Rounds of finding defects with failing tests, fixing them on a clone, and starting over, until two rounds in a row are clean or the dollar cap (`IMPROVE_USD`, default 25) is reached |
 | `reports/weekly.sh` | Rework rate, cost per item by model, cost per PR, verification share, stop reasons |
 | `routing.json` | Item type to model, effort, budget; the escalation ladder; role models |
 | `<repo>/.factory/config.env` | Per app, written by `factory init`: base branch, verify and proof commands, allowlist, caps, run window. Always protected from agents |
 | `repos/<name>.env` | Same settings plus `REPO_DIR`, kept in this repo (the pilot uses it) |
-| `prompts/` | `PROMPT.md` (per item), `REVIEW.md`, `TRIAGE.md`, `IMPROVE.md`, `ITEM_TEMPLATE.md` |
+| `prompts/` | `PROMPT.md` (per item), `REVIEW.md`, `TRIAGE.md`, `ITEM_TEMPLATE.md`; for `improve.sh`: `FIND.md`, `ADMIT.md`, `lenses.txt` |
 | `cron/crontab` | Schedules: dispatch every 20 min (one lock per app), nightly, weekly |
-| `tests/test.sh` | The main runner paths against a stub CLI; no tokens |
+| `tests/test.sh`, `tests/cases/` | One file per promise, run in parallel against a stub CLI; no tokens. `bash tests/test.sh <case>` runs one |
 
 Run data stays out of git, in `$FACTORY_DATA` (default `~/factory-data`):
 `queue/<repo>.md`, `inbox/<repo>.md`, `needs-human.md`, `runs/<run-id>/items/<item>/` (prompts, result JSON,
@@ -110,14 +112,21 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 2. One `claude -p` call through `agent.sh`: pinned model ID, explicit effort, `acceptEdits`,
    `--permission-prompts none`, exact allowlist, per-item `--max-budget-usd`, wall-clock timeout, JSON out.
 3. Read the result: exit code, `is_error`, `permission_denials`, `total_cost_usd`, `subtype`.
-4. Guards: `.loop/BLOCKED` stops the run; any change to `PROTECT` paths or to an existing file under
-   `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run.
-5. Drop uncommitted leftovers, run the verifier yourself, require saved proof in `.loop/artifacts/<id>/`.
-6. Pass: fresh-context review (findings become `finding` items), optional judges, tick the item, record a row.
+4. Drop uncommitted leftovers, so only committed work is judged. If the verifier passes after rewriting tracked files (`eslint --fix`, `prettier --write`), those edits are committed too, so the branch passes the check.
+5. Guards: `.loop/BLOCKED` stops the run; the guards judge the committed diff since the item started, so
+   uncommitted edits are dropped rather than stopping the run. Any committed change to `PROTECT` paths or to
+   an existing file under `PROTECT_EXISTING`, or outside the item's `Scope:`, reverts the item and stops the run. `PROTECT` and `PROTECT_EXISTING` are space-separated; a value containing a newline is split on newlines instead, so paths may contain spaces. `factory init` also adds colocated tests that are already committed (`*_test.go`, `*.test.*`, `*.spec.*`, nested `__tests__/`) to `PROTECT_EXISTING`.
+   `Scope:` paths are separated by commas or spaces. A path covers itself and everything under it (`src/auth.ts` does not
+   cover `src/auth.tsx`), `*` matches anything, a path with a space goes in backticks, and everything after "Do not
+   touch" is forbidden.
+   A commit that changes the `scripts` object of any `package.json` is also a protected-path change (stops the run `GUARD_PROTECTED` with `package.json(scripts)`), because VERIFY runs those scripts. Nothing switches this off; an operator who wants a script changed must make that change by hand.
+   Then run the verifier yourself and require saved proof in `.loop/artifacts/<id>/`.
+6. Pass: fresh-context review (findings become `finding` items), optional judges, tick the item, record a row. A review
+   that returns no verdict leaves the item open and stops the run.
    Fail: feed the failure into the next attempt one rung up (`sonnet` goes to `opus:medium`, then `high`,
    `xhigh`). Two attempts with no commit, or the ladder's end, marks the item `[!]` and stops `NO_PROGRESS`.
 7. Stop on `SUCCESS`, `ITEM_CAP` (10 items), budget, iteration cap, or any named failure. The branch
-   `factory/<run-id>` keeps only items that passed. With `PUSH=1` it becomes a PR.
+   `factory/<run-id>` keeps only items that passed. With `PUSH=1` it becomes a PR. If a run is killed outright (power loss, OOM), the next dispatch cuts its branch back to the last passed item and reports that branch for review. The killed item's unfinished work is saved first to `$FACTORY_DATA/killed/<time>-<app>.patch`.
 
 ## Set up on a Linux host
 
@@ -140,7 +149,7 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 - Add work: `factory note "..."`, label an issue `agent-ready`, or add an item by hand with `factory queue`
   (format: `prompts/ITEM_TEMPLATE.md`).
 - Review: open the run's artifacts first, the diff second, then merge the PR (or delete the local branch when
-  `PUSH=0`). The dispatcher starts the next run only after that.
+  `PUSH=0`, or when a `PUSH=1` push or PR failed and no PR exists). The dispatcher starts the next run only after that.
 - Answer: `needs-human.md`, items marked `[!]` (fix the item, set it back to `[ ]`), paused apps (`factory status`
   says why; `factory resume` after the fix).
 - Supervised start: `MAX_ITERS=1 factory run personalwebsite`, read every diff, ten times, before cron.
@@ -157,5 +166,5 @@ For each open item, best type rank first (red, bug, finding, maintenance, featur
 | 5 Records | Built; collect a full week before Phase 6 |
 | 6 Scores | Judges built, off (`JUDGES=1` enables); calibrate against 20 hand grades first |
 | 7 Benchmark | Replay and gate built; you pick 9 to 12 tasks into `bench/tasks/` |
-| 8 Self-improvement | Built, cron line commented out until Phase 7 has a baseline |
+| 8 Self-improvement | Built and run by hand; it fixes defects a test can show and never edits prompts, routing or judges. Cron line commented out: a run can cost its whole cap |
 | 9 Scale | Not built: add lanes only when the weekly report shows low rework |

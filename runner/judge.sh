@@ -7,16 +7,26 @@ here=$(cd "$(dirname "$0")" && pwd)
 dir=$1 id=$2 base=$3
 run=$(basename "$(dirname "$(dirname "$dir")")")
 read -r model effort budget <<<"$(role_route judge)"
-total=0
+total=0 apid=""
+trap '[ -z "$apid" ] || { kill -TERM "$apid" 2>/dev/null; wait "$apid" 2>/dev/null; total=$(add "$total" "$jbudget"); }; echo "$total"; exit 143' INT TERM
 for j in "$FACTORY"/judges/*.md; do
   name=$(basename "$j" .md)
+  jbudget=$(awk -v b="$budget" -v l="${LEFT_USD:-$budget}" -v t="$total" 'BEGIN { r = l - t; printf "%.4f", (b < r) ? b : r }')
+  awk -v b="$jbudget" 'BEGIN { exit !(b <= 0) }' && break
   { cat "$j"
     printf '\n## Item %s\n\n' "$id"; cat "$dir/item.md"
     printf '\n## Artifacts (under .loop/artifacts/%s/)\n\n' "$id"; ls -1 ".loop/artifacts/$id" 2>/dev/null | sed 's/^/- /'
-    printf '\n## Diff\n\n```diff\n'; git diff "$base" HEAD | head -c 150000; printf '\n```\n'
+    printf '\n## Diff\n\n```diff\n'; capped_diff "$base" 150000; printf '\n```\n'
   } > "$dir/judge-$name-prompt.md"
-  out=$(SCHEMA_FILE=$FACTORY/schemas/judge.json "$here/agent.sh" read "$model" "$effort" "$budget" "$dir/judge-$name-prompt.md") || true
-  cost=$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null) || cost=0
+  SCHEMA_FILE=$FACTORY/schemas/judge.json "$here/agent.sh" read "$model" "$effort" "$jbudget" "$dir/judge-$name-prompt.md" > "$dir/judge-$name.out" &
+  apid=$!
+  jrc=0
+  wait "$apid" || jrc=$?
+  apid=""
+  out=$(cat "$dir/judge-$name.out")
+  cost=$(jq -r '.total_cost_usd // empty' <<<"$out" 2>/dev/null) || cost=
+  # Killed (timeout 124, SIGKILL 137) without a reported cost: charge this judge's whole budget. A reported 0 stays 0.
+  case $jrc in 0|2|126|127) ;; *) [ -n "$cost" ] || cost=$jbudget ;; esac  # 2/126/127: the CLI never started
   total=$(add "$total" "${cost:-0}")
   jq -c --arg ts "$(date -Is)" --arg run "$run" --arg item "$id" --arg judge "$name" --arg model "$model" \
     '{ts: $ts, run: $run, item: $item, judge: $judge, model: $model, flag: .structured_output.flag,

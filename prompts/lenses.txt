@@ -1,0 +1,6 @@
+money|Spend. Every dollar cap and budget must hold: per item, per run, per day, across parallel apps, after crashes, with missing or malformed cost data. Look for paths where spend is not counted or a cap fails open.
+gate|False "done". Find ways an item can be ticked done, or its commit kept, although the verifier, review, proof, scope guard or protected-path guard did not really pass on that work. Include tools that fail and a script that carries on.
+data-loss|Lost or damaged work. Notes, queue items (a person may edit the queue while a run is going), run records, branches, the owner's checkout. Look for anything dropped, overwritten or written to the wrong place, above all when a step in the middle fails.
+failure|Bad days. Timeouts, empty or malformed CLI output, a killed process, a stale lock, a full or missing folder, no network, two processes at once. Does each one end in the right named stop reason, and can the next run continue?
+input|Legitimate but awkward input. Spaces, quotes, Unicode and CRLF in paths, titles and notes; very large diffs and logs; many items; duplicate titles; unusual but reasonable repo layouts.
+operator|Promises to the operator. Compare what README.md, the usage text and the config comments say with what bin/factory, the reports and the schedules do. Look for wrong numbers, misleading output, and errors that are silent.
