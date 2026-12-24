@@ -7,6 +7,19 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 
+# gh_read <what> <gh args ...>: gh's output. A failure is logged every time and notified once a day, so labelled issues
+# are never ignored in silence.
+gh_read() {
+  local what=$1 err msg key; shift
+  err=$(mktemp)
+  gh "$@" 2> "$err" && { rm -f "$err"; return; }
+  msg=$(head -c 300 "$err" | tr '\r\n' '  '); rm -f "$err"
+  case $msg in *"alerts are disabled"*) return ;; esac  # switched off in the repo's settings: nothing to read
+  echo "cannot read $what from GitHub: $msg" >&2
+  key="gh-failed:$what:$(date +%F)"
+  grep -qxF "$key" "$DATA/seen/$REPO.txt" || { notify "$REPO: cannot read $what from GitHub ($GH_REPO): $msg"; echo "$key" >> "$DATA/seen/$REPO.txt"; }
+}
+
 intake() {
   # Phone notes: one paragraph per note. Writing the note is the approval.
   local inbox=$DATA/inbox/$REPO.md
@@ -44,13 +57,14 @@ intake() {
     rm -f "$batch/.triaging"
     trap - HUP INT TERM
   fi
-  [ -n "${GH_REPO:-}" ] && command -v gh >/dev/null || return 0
+  [ -n "${GH_REPO:-}" ] || return 0
+  command -v gh >/dev/null || { echo "gh is not on PATH: agent-ready issues and Dependabot alerts are not read"; return 0; }
   # Issues labelled agent-ready. Applying the label is the approval.
-  gh issue list -R "$GH_REPO" --label agent-ready --state open --limit 20 --json number,title,body 2>/dev/null |
+  gh_read "agent-ready issues" issue list -R "$GH_REPO" --label agent-ready --state open --limit 20 --json number,title,body |
     jq -c '.[]?' | while read -r is; do
       jq -r '"GitHub issue #\(.number): \(.title)\n\n\(.body)"' <<<"$is" | triage_new "issue:$(jq -r .number <<<"$is")" ""
     done
-  gh api "repos/$GH_REPO/dependabot/alerts?state=open&per_page=20" 2>/dev/null |
+  gh_read "Dependabot alerts" api "repos/$GH_REPO/dependabot/alerts?state=open&per_page=20" |
     jq -c '.[]?' | while read -r al; do
       jq -r '"Dependabot alert #\(.number): \(.security_advisory.summary) in \(.dependency.package.name) (\(.dependency.manifest_path)). Patched in \(.security_vulnerability.first_patched_version.identifier // "no release yet")."' <<<"$al" |
         triage_new "dependabot:$(jq -r .number <<<"$al")" maintenance

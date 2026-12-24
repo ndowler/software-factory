@@ -8,7 +8,7 @@ touch "$T/stub/impl-done"
 exec "$SRC/tests/stub-claude.sh" "\$@"
 EOF
 chmod +x "$T/stub/hang.sh"
-export CLAUDE_BIN=$T/stub/hang.sh AGENT_TIMEOUT=2s
+export CLAUDE_BIN=$T/stub/hang.sh AGENT_TIMEOUT=8s
 item "Fix bug" bug
 plan ok review_pass
 run

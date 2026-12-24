@@ -57,7 +57,9 @@ detect() {
       # No checks at all: a clean build is the least a change must keep.
       [ -z "$d_verify" ] && has build && d_verify="$pm run build"
     fi
-    d_tools="Bash($pm test);Bash($pm run *)"
+    # The weekly dependency item (runner/weekly-items.sh) needs the last two.
+    s=update; [ "$pm" = yarn ] && s=upgrade
+    d_tools="Bash($pm test);Bash($pm run *);Bash($pm outdated);Bash($pm outdated *);Bash($pm $s);Bash($pm $s *)"
   elif [ -f uv.lock ]; then
     d_setup="uv sync" d_verify="uv run pytest -q" d_tools="Bash(uv run *)"
   elif [ -f pyproject.toml ] || [ -f setup.py ] || [ -f requirements.txt ]; then
@@ -237,6 +239,11 @@ edit_queue() {
   local f=$1 snap work size rc=0
   snap=$(mktemp); work=$(mktemp); cp "$f" "$snap"; cp "$f" "$work"
   ${VISUAL:-$EDITOR} "$work" || rc=$?
+  if cmp -s "$snap" "$work"; then
+    # Kept, because an editor that returns at once (code without --wait) is still showing this copy.
+    echo "Nothing changed. If your editor is still open, close it and set EDITOR to wait, e.g. EDITOR='code --wait'." >&2
+    rm -f "$snap"; return $rc
+  fi
   size=$(wc -c < "$snap")
   if cmp -s -n "$size" "$snap" "$f"; then
     tail -c +$((size + 1)) "$f" > "$snap"

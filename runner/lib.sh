@@ -185,6 +185,78 @@ next_rung() {
   jq -r --arg cur "$1" '.escalate as $e | ([range(0; $e | length) | select($e[.] == $cur)][0] // -1) as $i | $e[$i + 1] // empty' "$ROUTING"
 }
 
+# scope_paths <Scope text>: one path per line, "+path" may change, "-path" may not. Paths are separated by commas or
+# spaces; one with a space in its name goes in backticks. Everything after the first "Do not <verb>" is forbidden.
+scope_paths() {
+  printf '%s\n' "${1//’/\'}" | awk '
+    function count(s, c,   t) { t = s; return gsub("[" c "]", "", t) }
+    # Strips the punctuation of the sentence, not of the path: "(src/a.ts)." is src/a.ts, app/(auth)/. is app/(auth).
+    function clean(w,   old) {
+      do {
+        old = w
+        sub(/^[ \t"\047]+/, "", w); sub(/[ \t"\047.:!?]+$/, "", w)
+        if (w ~ /^\([^()]*\)$/ || w ~ /^\[[^][]*\]$/) w = substr(w, 2, length(w) - 2)
+        if (w ~ /^\(/ && count(w, "(") > count(w, ")")) w = substr(w, 2)
+        if (w ~ /\)$/ && count(w, ")") > count(w, "(")) w = substr(w, 1, length(w) - 1)
+        if (w ~ /^\[/ && gsub(/\[/, "[", w) > gsub(/\]/, "]", w)) w = substr(w, 2)
+        if (w ~ /\]$/ && gsub(/\]/, "]", w) > gsub(/\[/, "[", w)) w = substr(w, 1, length(w) - 1)
+      } while (w != old)
+      while (w ~ /^\.\//) w = substr(w, 3)
+      sub(/\/+$/, "", w)
+      return w
+    }
+    { n = split($0, part, "`"); sign = "+"; verb = 0; last = ""
+      for (i = 1; i <= n; i++) {
+        prose = i % 2
+        m = split(part[i], word, prose ? "[,; \t]+" : "[,;]")
+        for (k = 1; k <= m; k++) {
+          w = clean(word[k]); if (w == "") continue
+          if (prose) {
+            l = tolower(w); not = (l == "not" && last == "do") || l == "don\047t" || l == "dont"; last = l
+            if (not) { sign = "-"; verb = 1; continue }
+            if (verb && w !~ /[\/.]/) { verb = 0; continue }
+          }
+          verb = 0
+          print sign w
+        }
+      } }'
+}
+
+# outside_scope <Scope text> < changed paths: prints those the Scope does not allow. A path covers itself and everything
+# under it, and * matches anything. notes.md is always allowed unless it is forbidden by name.
+outside_scope() {
+  local f p pat ok; local -a paths; mapfile -t paths < <(scope_paths "$1" | tr -d '\r')
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    ok=0; [ "$f" = notes.md ] && ok=1
+    for p in "${paths[@]}"; do
+      pat=${p:1}; pat=${pat//\[/\\[}; pat=${pat//\?/\\?}
+      # shellcheck disable=SC2053
+      [[ $f == $pat || $f == $pat/* ]] || continue
+      case $p in +*) ok=1 ;; *) ok=0; break ;; esac
+    done
+    [ "$ok" = 1 ] || printf '%s\n' "$f"
+  done
+}
+
+# capped_diff <base> <bytes>: the diff since base, smallest files first so a huge lockfile cannot push code out. Every
+# file that does not fit is named, so the reader knows what it was not shown.
+capped_diff() {
+  local base=$1 left=$2 rec f n
+  while IFS= read -r -d '' f; do
+    printf '%s %s\0' "$(git diff --no-renames "$base" HEAD -- "$f" | wc -c)" "$f"
+  done < <(git diff --no-renames --name-only -z "$base" HEAD || true) | sort -z -n -s |
+  while IFS= read -r -d '' rec; do
+    f=${rec#* } n=${rec%% *}
+    if [ "$left" -le 0 ]; then printf '\n... diff of %s omitted (%s bytes)\n' "$f" "$n"; continue; fi
+    git diff --no-renames "$base" HEAD -- "$f" | head -c "$left" || true
+    if [ "$n" -gt "$left" ]; then printf '\n... diff of %s cut at %s bytes\n' "$f" "$left"; left=0; else left=$((left - n)); fi
+  done
+}
+
+# secs <duration>: whole seconds in a timeout(1) duration such as 45m, 90s or 1.5h.
+secs() { awk -v d="$1" 'BEGIN { u = substr(d, length(d)); print int(d * (u == "m" ? 60 : u == "h" ? 3600 : u == "d" ? 86400 : 1)) }'; }
+
 add() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.4f", a + b }'; }
 ge()  { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a >= b) }'; }
 

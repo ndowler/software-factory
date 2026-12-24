@@ -141,7 +141,8 @@ trap 'stop_agent; finish INTERRUPTED' INT TERM HUP
 run_setup() {
   [ -n "${SETUP:-}" ] || return 0
   local src=0
-  bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 &
+  # timeout 0 sets no limit; it gives SETUP its own process group and passes a stop on to all of it, installs included.
+  timeout 0 bash -c "$SETUP" > "$RUN_DIR/setup.log" 2>&1 &
   agent_pid=$! verify_pid=$!
   wait "$agent_pid" || src=$?
   agent_pid="" verify_pid=""
@@ -149,6 +150,36 @@ run_setup() {
   # "soft": the attempt's own commit may have broken SETUP; the caller treats that as a failed attempt.
   [ "${1:-}" = soft ] && return 1
   finish SETUP_ERROR
+}
+
+# guard_scan [fix]: compares the tree with the item's start and sets $prot (protected paths it changed) and $outside
+# (paths off its Scope line). Tests added by an earlier attempt of this item stay editable.
+# With "fix" it judges the verifier's own uncommitted edits ($fix_paths), not what SETUP rewrote.
+guard_scan() {
+  local fix=${1:-} changed pj f p s_old s_new; local -a p_all p_old
+  if [ "$fix" = fix ]; then changed=$fix_paths
+  else changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u); fi
+  # Pathspec lists are newline-separated when any path has a space, else space-separated.
+  # shellcheck disable=SC2206
+  if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else p_all=($PROTECT); fi; p_all+=(.factory/)
+  # shellcheck disable=SC2206
+  if [[ $PROTECT_EXISTING == *$'\n'* ]]; then mapfile -t p_old < <(printf '%s\n' "$PROTECT_EXISTING" | sed '/^$/d'); else p_old=($PROTECT_EXISTING); fi
+  # One pathspec at a time: git rejects the whole call for one bad path (e.g. ".."), which would unguard the rest.
+  prot=$( { for p in "${p_all[@]}"; do git -c core.quotePath=false diff --name-only "$item_start" -- "$p" 2>/dev/null; done
+            for p in "${p_old[@]}"; do git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- "$p" 2>/dev/null; done; } | sort -u)
+  # VERIFY may run package.json scripts: those definitions are checks too, so only the rest of the file may change.
+  # Subfolder npm apps count too: VERIFY may run (cd <dir> && npm run ...).
+  while IFS= read -r pj; do
+    [ -n "$pj" ] || continue
+    s_old=$(git show "$item_start:$pj" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null)
+    if [ "$fix" = fix ]; then s_new=$(jq -S -c '.scripts // {}' "$pj" 2>/dev/null); else s_new=$(git show "HEAD:$pj" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null); fi
+    [ "$s_old" = "$s_new" ] || prot=$(printf '%s\n%s(scripts)' "$prot" "$pj" | sed '/^$/d' | sort -u)
+  done < <(git -c core.quotePath=false ls-tree -r --name-only "$item_start" | grep -E '(^|/)package\.json$' | grep -Ev '(^|/)node_modules/')
+  if [ "$fix" = fix ] && [ -n "$prot" ]; then
+    prot=$(while IFS= read -r f; do grep -Fxq -- "${f%(scripts)}" <<<"$changed" && printf '%s\n' "$f"; done <<<"$prot")
+  fi
+  outside=""
+  [ -n "$prot" ] || outside=$(outside_scope "$scope" <<<"$changed" | sed 's/^/ /' | tr -d '\n')
 }
 
 cd "$REPO_DIR" || die "no repo at $REPO_DIR"
@@ -244,11 +275,9 @@ while :; do
   # Hitting the item's dollar, turn or clock cap is a failed attempt (escalate), not a broken agent.
   capped=0
   # timeout exits 137 when it had to SIGKILL after the clock ran out; an earlier 137 is a real kill.
-  at=${AGENT_TIMEOUT:-45m} at_n=${AGENT_TIMEOUT:-45m}; at_n=${at_n%[smhd]}
-  case $at in *m) at_n=$((${at_n%.*} * 60));; *h) at_n=$((${at_n%.*} * 3600));; *d) at_n=$((${at_n%.*} * 86400));; *) at_n=${at_n%.*};; esac
   [[ $subtype == error_max* || $rc -eq 124 ]] && capped=1
   # agent.sh's timeout SIGKILLs only after --kill-after=30s; SECONDS is whole seconds, so a quick kill can read as 2s.
-  { [ "$rc" -eq 137 ] && [ $((SECONDS - t_agent)) -ge $((at_n + 30)) ]; } && capped=1
+  { [ "$rc" -eq 137 ] && [ $((SECONDS - t_agent)) -ge $(($(secs "${AGENT_TIMEOUT:-45m}") + 30)) ]; } && capped=1
   if [ "$capped" = 0 ]; then
     { [ "$rc" -eq 0 ] && [ "$is_err" = false ]; } || finish AGENT_ERROR
   fi
@@ -263,67 +292,6 @@ while :; do
 
   # Only committed work counts; anything left uncommitted is saved and dropped, so the guards judge what is kept.
   if [ -n "$(git status --porcelain)" ]; then discard_to HEAD "$ITEM_DIR/uncommitted-$attempts.patch"; fi
-  # Guards: compare against the item's start, so tests added by an earlier attempt of this item stay editable.
-  # guard_scan [fix]: sets $prot and $outside. With "fix" it judges the verifier's uncommitted edits to tracked files.
-  guard_scan() {
-  if [ "${1:-}" = fix ]; then changed=$fix_paths
-  else changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u); fi
-  # Pathspec lists are newline-separated when any path has a space, else space-separated.
-  # shellcheck disable=SC2206
-  if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else p_all=($PROTECT); fi; p_all+=(.factory/)
-  # shellcheck disable=SC2206
-  if [[ $PROTECT_EXISTING == *$'\n'* ]]; then mapfile -t p_old < <(printf '%s\n' "$PROTECT_EXISTING" | sed '/^$/d'); else p_old=($PROTECT_EXISTING); fi
-  # One pathspec at a time: git rejects the whole call for one bad path (e.g. ".."), which would unguard the rest.
-  prot=$( { for p in "${p_all[@]}"; do git -c core.quotePath=false diff --name-only "$item_start" -- "$p" 2>/dev/null; done
-            for p in "${p_old[@]}"; do git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- "$p" 2>/dev/null; done; } | sort -u)
-  # VERIFY may run package.json scripts: those definitions are checks too, so only the rest of the file may change.
-  # Subfolder npm apps count too: VERIFY may run (cd <dir> && npm run ...).
-  while IFS= read -r pj; do
-    [ -n "$pj" ] || continue
-    s_old=$(git show "$item_start:$pj" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null)
-    if [ "${1:-}" = fix ]; then s_new=$(jq -S -c '.scripts // {}' "$pj" 2>/dev/null); else s_new=$(git show "HEAD:$pj" 2>/dev/null | jq -S -c '.scripts // {}' 2>/dev/null); fi
-    [ "$s_old" = "$s_new" ] || prot=$(printf '%s\n%s(scripts)' "$prot" "$pj" | sed '/^$/d' | sort -u)
-  done < <(git -c core.quotePath=false ls-tree -r --name-only "$item_start" | grep -E '(^|/)package\.json$' | grep -Ev '(^|/)node_modules/')
-  # Fix mode judges only the verifier's own edits, not SETUP's rewrites.
-  if [ "${1:-}" = fix ] && [ -n "$prot" ]; then
-    prot=$(while IFS= read -r f; do grep -Fxq -- "${f%(scripts)}" <<<"$changed" && printf '%s\n' "$f"; done <<<"$prot")
-  fi
-  outside=""
-  [ -z "$prot" ] || return 0
-  # Spaces inside a backtick code span are part of the path; shield them from word splitting.
-  scope=$(awk -F'`' -v OFS='`' '{for(i=2;i<=NF;i+=2) gsub(/ /,"\001",$i)}1' <<<"$scope")
-  # Route-group and dynamic-route folders such as app/(auth)/ and app/[slug]/ are part of the path: shield their brackets.
-  scope=$(sed -E $'s#/\\(([^() /]*)\\)#/\x02\\1\x03#g; s#/\\[\\[([^][ /]*)\\]\\]#/\x06\\1\x07#g; s#/\\[([^][ /]*)\\]#/\x04\\1\x05#g' <<<"$scope")
-  unshield() { s=${s//$'\002'/(}; s=${s//$'\003'/)}; s=${s//$'\006'/[[}; s=${s//$'\007'/]]}; s=${s//$'\004'/[}; s=${s//$'\005'/]}; }
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    ok=0
-    [ "$f" = notes.md ] && ok=1
-    scope=$(sed -E "s/(^|[[:space:](])[Dd][Oo]( +[Nn][Oo][Tt]|[Nn]'?[Tt]) /\1do not /g" <<<"$scope")
-    for s in $(sed "s/[Dd]o not.*//; s/[][,;()\`'\"]/ /g" <<<"$scope"); do
-      s=${s//$'\001'/ }; unshield; s=${s#"${s%%[! ]*}"}; s=${s%"${s##*[! ]}"}
-      while [[ $s == ./?* ]]; do s=${s#./}; done
-      [ "$f" = "$s" ] && ok=1
-      [ -n "$s" ] && [[ $f == "$s"/* ]] && ok=1
-      [[ $s == */* || $s == *.* ]] || continue
-      s=${s%.}
-      [ -n "$s" ] || continue
-      [[ $f == "$s"* ]] && ok=1
-    done
-    # Paths after "Do not <verb>" are forbidden even inside an allowed prefix.
-    forbidden=""
-    case $scope in *[Dd]o\ not*) forbidden=$(sed -E "s/[Dd]o not +[A-Za-z]*/ /g; s/[][,;()\`'\"]/ /g" <<<"do not${scope#*[Dd]o not}") ;; esac
-    for s in $forbidden; do
-      s=${s//$'\001'/ }; unshield; s=${s#"${s%%[! ]*}"}; s=${s%"${s##*[! ]}"}
-      s=${s%.}
-      while [[ $s == ./?* ]]; do s=${s#./}; done
-      [ -n "$s" ] || continue
-      [ "$f" = "$s" ] && ok=0
-      [[ $s == */* || $s == *.* ]] && [[ $f == "$s"* ]] && ok=0
-    done
-    [ "$ok" = 1 ] || outside="$outside $f"
-  done <<<"$changed"
-  }
   guard_scan
   if [ -n "$prot" ]; then
     mark '!' "failed: changed protected paths: $(echo $prot) ($RUN)"
@@ -336,7 +304,9 @@ while :; do
     record_item guard; finish GUARD_SCOPE
   fi
 
-  if [ "$(git rev-parse HEAD)" != "$before" ]; then committed=1 stalls=0; else committed=0 stalls=$((stalls + 1)); fi
+  # An earlier attempt's commit counts: a retry that only had to add the proof makes none of its own.
+  committed=0; [ "$(git rev-parse HEAD)" != "$item_start" ] && committed=1
+  if [ "$(git rev-parse HEAD)" != "$before" ]; then stalls=0; else stalls=$((stalls + 1)); fi
 
   # Ignored files the attempt left behind must not help the verifier pass; rebuild what SETUP provides.
   git clean -fdxq -e .loop/
@@ -358,9 +328,7 @@ while :; do
   fi
   verify_s=$((SECONDS - t_v))
   # 137 is a timeout only if the deadline passed; otherwise the verifier itself died from SIGKILL.
-  vt=${VERIFY_TIMEOUT%[smhd]}
-  case $VERIFY_TIMEOUT in *m) vt=$((${vt%.*} * 60));; *h) vt=$((${vt%.*} * 3600));; *d) vt=$((${vt%.*} * 86400));; *) vt=${vt%.*};; esac
-  { { [ "$vrc" -eq 124 ] || [ "$vrc" -eq 137 ]; } && [ $((verify_s + 1)) -ge "$vt" ]; } && finish VERIFY_TIMEOUT
+  { { [ "$vrc" -eq 124 ] || [ "$vrc" -eq 137 ]; } && [ $((verify_s + 1)) -ge "$(secs "$VERIFY_TIMEOUT")" ]; } && finish VERIFY_TIMEOUT
   # A verifier that fixes files in place and exits 0 passed only on its own edits: commit them so the branch passes too.
   fix_paths=""
   [ "$vrc" != 0 ] || fix_paths=$(git -c core.quotePath=false diff --no-renames --name-only "${setup_snap:-HEAD}")

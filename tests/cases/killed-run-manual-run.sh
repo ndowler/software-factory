@@ -23,7 +23,9 @@ sleep 1
 check "item A passed and was ticked before the kill" grep -q '^- \[x\] Fix bug A' "$Q"
 br=$(awk '{print $1}' "$T/data/active/t")
 plan ok review_pass
-"$T/runner/run.sh" t >> "$LOG" 2>&1
+"$T/runner/run.sh" t > "$LOG" 2>&1
 check "the killed run's branch still exists with item A's work" git -C "$R" cat-file -e "$br:src/f1.txt"
 check "B's half-done commit is not on the killed run's branch" bash -c "! git -C '$R' cat-file -e '$br:src/half.txt' 2>/dev/null"
-check "the killed run's branch is named for review" bash -c "grep -qx '$br' '$T/data/pending/t' || grep -q '$br' '$LOG'"
+check "the killed run's branch is still waiting for review after the manual run" grep -qx "$br" "$T/data/pending/t"
+"$T/runner/dispatch.sh" t > "$LOG" 2>&1
+check "dispatch waits for its review" grep -q "waiting for review of" "$LOG"

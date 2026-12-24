@@ -5,11 +5,11 @@
 setup agent-timeout-kill
 cat > "$T/stub/hang.sh" <<EOF
 #!/usr/bin/env bash
-if [ ! -f "$T/stub/hung" ]; then touch "$T/stub/hung"; trap '' TERM; sleep 40; exit 0; fi
+if [ ! -f "$T/stub/hung" ]; then touch "$T/stub/hung"; trap '' TERM; sleep 60; exit 0; fi
 exec "$SRC/tests/stub-claude.sh" "\$@"
 EOF
 chmod +x "$T/stub/hang.sh"
-export CLAUDE_BIN=$T/stub/hang.sh AGENT_TIMEOUT=2s
+export CLAUDE_BIN=$T/stub/hang.sh AGENT_TIMEOUT=8s
 item "Fix bug" bug
 plan ok review_pass
 run

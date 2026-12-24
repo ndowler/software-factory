@@ -6,19 +6,6 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 dir=$1 id=$2 base=$3
-# Smallest file diffs first so a huge lockfile cannot push code out; a file cut at the total cap gets a marker.
-capped_diff() {
-  local base=$1 left=$2 rec f n
-  while IFS= read -r -d '' f; do
-    printf '%s %s\0' "$(git diff --no-renames "$base" HEAD -- "$f" | wc -c)" "$f"
-  done < <(git diff --no-renames --name-only -z "$base" HEAD || true) | sort -z -n -s |
-  while IFS= read -r -d '' rec; do
-    [ "$left" -gt 0 ] || break
-    f=${rec#* } n=${rec%% *}
-    git diff --no-renames "$base" HEAD -- "$f" | head -c "$left" || true
-    if [ "$n" -gt "$left" ]; then printf '\n... diff of %s cut at %s bytes\n' "$f" "$left"; left=0; else left=$((left - n)); fi
-  done
-}
 read -r model effort budget <<<"$(role_route review)"
 budget=$(awk -v b="$budget" -v l="${LEFT_USD:-$budget}" 'BEGIN { printf "%s", (b < l) ? b : l }')
 { cat "$FACTORY/prompts/REVIEW.md"

@@ -6,6 +6,7 @@ say() { jq -cn --argjson o "${1:-null}" --argjson t "$([ "$mode" = lazy ] && ech
 case $prompt in
   "You look for real defects"*)
     [ "$mode" = silent ] && exit 1
+    [ "$mode" = hang ] && { echo $$ > "$STUB_DIR/finder.pid"; sleep 60; exit 1; }
     # Only the first lens of the first round reports: one real defect and one whose test passes.
     if [ "$mode" != lazy ] && grep -q '^## Your lens: one' <<<"$prompt" && ! grep -q '^- Remove the bug' <<<"$prompt"; then
       echo 'check "no BUG file" [ ! -f "$SRC/runner/BUG" ]' > tests/cases/bug.sh
@@ -25,5 +26,8 @@ case $prompt in
     # "followups": the first three reviews each file one more item.
     if [ "$mode" = followups ] && [ "$(wc -l < "$STUB_DIR/review")" -le 3 ]; then
       say '{"verdict":"fail","summary":"gap","findings":[{"title":"Close the gap","scope":"runner/","done_when":"d","detail":"d"}]}'
+    # "blocked": the first review files an item whose Scope the fix will not stay in.
+    elif [ "$mode" = blocked ] && [ "$(wc -l < "$STUB_DIR/review")" -le 1 ]; then
+      say '{"verdict":"fail","summary":"gap","findings":[{"title":"Close the gap","scope":"docs/","done_when":"d","detail":"d"}]}'
     else say '{"verdict":"pass","summary":"fine","findings":[]}'; fi ;;
 esac

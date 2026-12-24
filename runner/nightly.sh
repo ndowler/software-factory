@@ -28,6 +28,7 @@ check() {  # check <key> <type> <label> <command>
 }
 if [ -n "${SETUP:-}" ] && ! (cd "$wt" && bash -c "$SETUP") > "$log.setup" 2>&1; then
   echo "SETUP failed on $BASE_BRANCH at $sha; skipping tonight's checks (see $log.setup)"
+  notify "$REPO nightly: SETUP failed on $BASE_BRANCH at $sha, checks skipped. Log: $log.setup"
   exit 1
 fi
 check red red "The verifier" "$VERIFY"

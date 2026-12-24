@@ -20,6 +20,9 @@ EOF
 chmod +x "$T/stub/claude.sh"
 export CLAUDE_BIN=$T/stub/claude.sh
 run
+check "the first item stops on src/db/schema.sql" bash -c "grep -q 'STOP_REASON=GUARD_SCOPE ' '$LOG' && grep -q 'outside Scope:.* src/db/schema.sql' '$Q'"
+run
+check "the second item stops on the bare-named Makefile" bash -c "grep -q 'STOP_REASON=GUARD_SCOPE ' '$LOG' && grep -q 'outside Scope:.* Makefile' '$Q'"
 kept_forbidden() {
   local b
   for b in $(git -C "$R" for-each-ref --format='%(refname:short)' refs/heads/factory/); do

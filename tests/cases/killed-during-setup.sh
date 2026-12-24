@@ -4,7 +4,7 @@
 # dispatch must start clean and work the open item, not stop on the dead run's SETUP output and pause the app.
 setup killed-during-setup
 # First run only: SETUP writes an untracked file (like a fresh package-lock.json), then the run dies with SIGKILL.
-echo "SETUP='if [ ! -f \"$T/stub/killed\" ]; then touch \"$T/stub/killed\"; echo half > setup-out.txt; kill -9 \$PPID; fi'" >> "$T/repos/t.env"
+echo "SETUP='if [ ! -f \"$T/stub/killed\" ]; then touch \"$T/stub/killed\"; echo half > setup-out.txt; kill -9 \$(cat \"$T/data/locks/t/pid\"); fi'" >> "$T/repos/t.env"
 item "Fix bug A" bug
 "$T/runner/run.sh" t > "$LOG" 2>&1
 sleep 1

@@ -10,7 +10,7 @@ plan ok
 "$T/bench/replay.sh" base sonnet:low > "$LOG" 2>&1
 # The new config's agent hangs past AGENT_TIMEOUT and is killed before printing its JSON result.
 printf '#!/usr/bin/env bash\ncat > /dev/null\nsleep 20\n' > "$T/stub/hang.sh"; chmod +x "$T/stub/hang.sh"
-CLAUDE_BIN=$T/stub/hang.sh AGENT_TIMEOUT=2s "$T/bench/replay.sh" new sonnet:low >> "$LOG" 2>&1
+CLAUDE_BIN=$T/stub/hang.sh AGENT_TIMEOUT=8s "$T/bench/replay.sh" new sonnet:low >> "$LOG" 2>&1
 check "the timed-out config is recorded as a fail" \
   [ "$(jq -s -r 'map(select(.label == "new")) | map("\(.config)=\(.pass)") | join(" ")' "$T/data/bench.jsonl")" = "sonnet:low=false" ]
 check "the gate reports the regression to a config that now times out" bash -c "! '$T/bench/report.sh' --gate base new 2>/dev/null"

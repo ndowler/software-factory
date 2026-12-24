@@ -6,7 +6,8 @@ setup nightly-setup-fail
   echo "VERIFY='test -f .deps'"; } >> "$T/repos/t.env"
 "$T/runner/nightly.sh" t > "$LOG" 2>&1
 check "green branch with working setup files nothing" [ "$(grep -c '^- \[ \]' "$Q")" = 0 ]
+check "a working setup sends no setup alert" bash -c "! grep -qi setup '$T/data/notifications.log' 2>/dev/null"
 plan triage_item
 DEPS_DOWN=1 "$T/runner/nightly.sh" t > "$LOG" 2>&1
 check "failed setup files no red item"            [ "$(grep -c '^- \[ \]' "$Q")" = 0 ]
-check "nightly tells the operator setup failed"   bash -c "grep -qi setup '$LOG' || grep -qi setup '$T/data/notifications.log' 2>/dev/null"
+check "nightly tells the operator setup failed"   grep -qi setup "$T/data/notifications.log"

@@ -37,3 +37,17 @@ One line of reasoning each. From the plan unless marked "build".
 - One lock per app (`mkdir`, since Git for Windows has no `flock`; a dead pid frees it). Dispatch serves apps in
   parallel; the old global `flock` in the crontab is gone. The daily cap still sums spend across all apps.
 
+## Dec 23, 2026: the improvement loop
+
+- **`improve.sh` fixes defects instead of proposing prompt changes.** A finding counts only with a test that fails on
+  today's code, so progress is a growing suite, not an opinion. Prompts, routing and judges stay with you: judging a
+  change to those needs the Phase 7 benchmark.
+- **The loop cannot touch what judges it.** `improve.sh`, the test harness, existing tests, prompts, routing and `repos/`
+  are protected paths, so a finding that needs one of them stays open for a person.
+- **A round counts as clean only if every lens really looked.** The first run declared itself clean when its last rounds
+  had cents per agent and each quit after two turns; a round that cannot afford half the find budget per lens is not run.
+- **Stopped by hand after 12 rounds.** New defects per round levelled off at five or six, so the bar was not met.
+- **Scope paths match whole path segments.** They used to be string prefixes, so `src/auth.ts` also allowed
+  `src/auth.tsx`. One parser in `runner/lib.sh` replaced a dozen patches to the old one.
+- **`factory init` allows `<pm> outdated` and `<pm> update`.** The factory queues a weekly dependency item that needs
+  them; without them that item paused every npm app. Apps set up earlier need the rules added to `ALLOW_TOOLS` by hand.

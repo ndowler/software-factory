@@ -19,7 +19,7 @@ usd=${IMPROVE_USD:-25} rounds=${IMPROVE_ROUNDS:-8} need=${IMPROVE_DRY:-2}
 [ -z "$(git -C "$FACTORY" status --porcelain)" ] || die "the factory repo has uncommitted changes"
 mkdir -p "$DATA/locks"; REPO=improve; lock_app || die "another improve run is going"
 
-id=$(date +%Y%m%d-%H%M%S)-$$ branch="" spent=0 dry=0 round=0
+id=$(date +%Y%m%d-%H%M%S)-$$ branch="" spent=0 dry=0 round=0 hunting=0
 branch=improve/$id dir=$DATA/improve/$id; ws=$dir/factory inner=$dir/data known=$dir/findings.jsonl
 mkdir -p "$inner"; : > "$known"
 exec > >(tee -a "$dir/improve.log") 2>&1
@@ -32,7 +32,7 @@ for k in user.name user.email; do git config "$k" "$(git -C "$FACTORY" config "$
 
 # The clone is an app of its own factory. IMPROVE_LEFT is what remains of the total cap at the start of each fix.
 # On a busy machine the whole suite outlasts the two minutes an agent's shell command gets by default.
-export BASH_DEFAULT_TIMEOUT_MS=600000 BASH_MAX_TIMEOUT_MS=600000
+export BASH_DEFAULT_TIMEOUT_MS=1200000 BASH_MAX_TIMEOUT_MS=1200000
 gate="runner/improve.sh tests/test.sh tests/lib.sh tests/stub-claude.sh prompts/ judges/ schemas/ routing.json repos/ .github/"
 mkdir -p repos
 cat > repos/self.env <<EOF
@@ -46,8 +46,8 @@ MAX_ITERS=8
 MAX_ITEMS=3
 MAX_USD_RUN=\$IMPROVE_LEFT
 DAILY_USD_CAP=999999
-AGENT_TIMEOUT=25m
-VERIFY_TIMEOUT=10m
+AGENT_TIMEOUT=45m
+VERIFY_TIMEOUT=20m
 EOF
 echo repos/self.env >> .git/info/exclude; echo .loop/ >> .git/info/exclude
 
@@ -61,9 +61,18 @@ note() {
   mv "$known.new" "$known"
 }
 queue_open() { cat "$inner/queue/self.md" 2>/dev/null | grep -c '^- \[ \]' || true; }
+# Review follow-ups that were tried and could not be done. A finding's own items do not count: its row in $known does.
+queue_blocked() {
+  sed -n 's/^- \[!\] //p' "$inner/queue/self.md" 2>/dev/null | tr -d '\r' | sort -u |
+    grep -cvxFf <(echo "- no such title"; jq -r .title "$known" | tr -d '\r') || true
+}
+# An agent killed before it reported a cost is charged its whole share, so the cap cannot fail open.
+charge_finders() { local f c; for f in "$rd"/*/*.out; do [ -f "$f" ] || continue; c=$(jq -r '.total_cost_usd // empty' "$f" 2>/dev/null); charge "${c:-$share}"; done; hunting=0; }
 
 finish() {
-  trap - INT TERM; kill $(jobs -p) 2>/dev/null
+  trap - INT TERM
+  # The finders of a round cut short are stopped and paid for.
+  if [ "$hunting" = 1 ]; then kill $(jobs -p) 2>/dev/null; wait $(jobs -p) 2>/dev/null; charge_finders; fi
   local stop=$1 n; n=$(git -C "$ws" rev-list --count "$base..$branch")
   { printf '# Improve run %s\n\nStopped: %s after %s rounds, $%s spent. ' "$id" "$stop" "$round" "$spent"
     printf 'Fixed %s, still open %s, thrown out %s.\n\n| Round | Lens | Finding | Status | Why |\n|---|---|---|---|---|\n' \
@@ -105,12 +114,15 @@ fails() {  # fails <repo> <case>: the test runs to its end, twice, and reports a
 
 hunt() {  # hunt <lens> <lens text> <budget>: find, prove, admit. Leaves one <n>.json per finding, with a verdict.
   local d=$dir/round-$round/$1 model effort budget f c n=0 out
+  # Agents run in the background, so a stop reaches the one in flight instead of leaving it to spend alone.
+  trap 'kill $(jobs -p) 2>/dev/null; wait; exit 143' TERM
   { cat prompts/FIND.md; printf '\n## Already known\n\n'; cat "$rd/known"
     printf '\n## Your lens: %s\n\n%s\n' "$1" "$2"; } > "$d/prompt.md"
   read -r model effort budget <<<"$(role_route find)"
   budget=$(awk -v a="$budget" -v b="$3" 'BEGIN { print (a < b ? a : b) }')
   (cd "$d/wt" && ALLOW_TOOLS="Read;Grep;Glob;Write;Edit;Bash(bash tests/test.sh *)" SCHEMA_FILE=$ws/schemas/find.json \
-    AGENT_TIMEOUT=25m "$ws/runner/agent.sh" impl "$model" "$effort" "$budget" "$d/prompt.md") > "$d/find.out" 2> "$d/find.err"
+    AGENT_TIMEOUT=25m exec "$ws/runner/agent.sh" impl "$model" "$effort" "$budget" "$d/prompt.md") > "$d/find.out" 2> "$d/find.err" &
+  wait $!
   jq -e '.structured_output.findings' "$d/find.out" > /dev/null 2>&1 || { echo "    $1: finder gave no answer"; return; }
   # Real hunts take 19 to 40 turns. "Nothing found" after a glance is not an answer.
   jq -e '(.structured_output.findings | length) > 0 or .num_turns >= 10' "$d/find.out" > /dev/null || { echo "    $1: finder barely looked"; return; }
@@ -126,8 +138,9 @@ hunt() {  # hunt <lens> <lens text> <budget>: find, prove, admit. Leaves one <n>
     fails "$d/wt" "$c" || { jq -c '. + {verdict: "rejected", reason: "its test does not fail"}' <<<"$f" > "$d/$n.json"; continue; }
     { cat prompts/ADMIT.md; printf '\n## Report\n\n'; jq . <<<"$f"; printf '\n## tests/cases/%s.sh\n\n' "$c"; cat "$d/$n.test"; } > "$d/$n.admit.md"
     read -r model effort budget <<<"$(role_route admit)"
-    out=$(cd "$d/wt" && SCHEMA_FILE=$ws/schemas/judge.json "$ws/runner/agent.sh" read "$model" "$effort" "$budget" "$d/$n.admit.md" 2>> "$d/find.err")
-    printf '%s\n' "$out" > "$d/$n.admit.out"
+    (cd "$d/wt" && SCHEMA_FILE=$ws/schemas/judge.json exec "$ws/runner/agent.sh" read "$model" "$effort" "$budget" "$d/$n.admit.md") > "$d/$n.admit.out" 2>> "$d/find.err" &
+    wait $!
+    out=$(cat "$d/$n.admit.out")
     # No usable verdict is not a clean lens: leave "answered" off so the round cannot count as dry.
     jq -e '.structured_output.flag | type == "boolean"' <<<"$out" > /dev/null 2>&1 || rm -f "$d/answered"
     jq -c --argjson v "$(jq -c '.structured_output // {}' <<<"$out" 2>/dev/null || echo '{}')" \
@@ -188,16 +201,14 @@ while :; do
   # A finder with cents to spend gives up at once and reports "nothing found", so a round it cannot afford is not run.
   ge "$share" "$(jq '.roles.find.budget_usd / 2' routing.json)" || { round=$((round - 1)); finish BUDGET_USD; }
   echo "=== round $round: $lenses lenses, \$$(left) left"
+  hunting=1
   while IFS='|' read -r name text; do
     mkdir -p "$rd/$name"; git worktree add -q --detach "$rd/$name/wt" "$branch" || continue
     hunt "$name" "$text" "$share" < /dev/null &
   done < "$rd/lenses"
   wait $(jobs -p)
   git worktree list --porcelain | sed -n 's/^worktree //p' | grep "/round-$round/" | while read -r w; do git worktree remove --force "$w"; done
-  for f in "$rd"/*/*.out; do
-    # An agent killed before it reported a cost is charged its whole share, so the cap cannot fail open.
-    c=$(jq -r '.total_cost_usd // empty' "$f" 2>/dev/null); charge "${c:-$share}"
-  done
+  charge_finders
   answered=$(ls "$rd"/*/answered 2>/dev/null | wc -l) admitted=0
   for f in "$rd"/*/[0-9].json; do
     [ -f "$f" ] || continue
@@ -216,5 +227,5 @@ while :; do
   done
   if [ "$(queue_open)" -gt 0 ] && ! ge "$spent" "$usd"; then echo "  - review follow-ups"; work; unpause; fi
   if [ "$admitted" -gt 0 ] || [ "$(git rev-parse HEAD)" != "$before" ]; then dry=0; elif [ "$answered" = "$lenses" ]; then dry=$((dry + 1)); fi
-  if [ "$dry" -ge "$need" ]; then [ "$(count open)" = 0 ] && [ "$(queue_open)" = 0 ] && finish BAR_MET; finish OPEN_FINDINGS; fi
+  if [ "$dry" -ge "$need" ]; then [ "$(count open)" = 0 ] && [ "$(queue_open)" = 0 ] && [ "$(queue_blocked)" = 0 ] && finish BAR_MET; finish OPEN_FINDINGS; fi
 done
