@@ -222,18 +222,28 @@ scope_paths() {
       } }'
 }
 
+# under <path> <pattern>: the path is the pattern or lies under it. * matches anything, **/ also nothing.
+under() {
+  local pat=${2//\[/\\[}; pat=${pat//\?/\\?}
+  local flat=${pat//\*\*\//}
+  # shellcheck disable=SC2053
+  [[ $1 == $pat || $1 == $pat/* || $1 == $flat || $1 == $flat/* ]]
+}
+
 # outside_scope <Scope text> < changed paths: prints those the Scope does not allow. A path covers itself and everything
-# under it, and * matches anything. notes.md is always allowed unless it is forbidden by name.
+# under it. A forbidden path wins, except over an allowed one named inside it ("src/a.ts. Do not touch the rest of src/").
+# notes.md is always allowed unless it is forbidden by name.
 outside_scope() {
-  local f p pat ok; local -a paths; mapfile -t paths < <(scope_paths "$1" | tr -d '\r')
+  local f p ok named; local -a paths; mapfile -t paths < <(scope_paths "$1" | tr -d '\r')
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    ok=0; [ "$f" = notes.md ] && ok=1
+    ok=0 named=""; [ "$f" = notes.md ] && ok=1
     for p in "${paths[@]}"; do
-      pat=${p:1}; pat=${pat//\[/\\[}; pat=${pat//\?/\\?}
-      # shellcheck disable=SC2053
-      [[ $f == $pat || $f == $pat/* ]] || continue
-      case $p in +*) ok=1 ;; *) ok=0; break ;; esac
+      under "$f" "${p:1}" || continue
+      case $p in
+        +*) ok=1; [[ $p == *'*'* ]] || [ ${#p} -le ${#named} ] || named=${p:1} ;;
+        *)  [ "$named" != "${p:1}" ] && [ -n "$named" ] && under "$named" "${p:1}" && [[ $p != *'*'* ]] || { ok=0; break; } ;;
+      esac
     done
     [ "$ok" = 1 ] || printf '%s\n' "$f"
   done

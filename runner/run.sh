@@ -14,8 +14,8 @@ DAILY_USD_CAP=${DAILY_USD_CAP:-30}; VERIFY_TIMEOUT=${VERIFY_TIMEOUT:-15m}; PUSH=
 PROTECT=${PROTECT:-$VERIFY}; PROTECT_EXISTING=${PROTECT_EXISTING:-tests/}
 lock_app || { echo "$REPO: another run holds $DATA/locks/$REPO"; exit 0; }
 
-RUN=$(date +%Y%m%d-%H%M%S)-$REPO
-RUN_DIR=$DATA/runs/$RUN
+# The id names a branch and a directory, so a run that starts in the same second as the last one waits for the next.
+while RUN=$(date +%Y%m%d-%H%M%S)-$REPO; RUN_DIR=$DATA/runs/$RUN; [ -e "$RUN_DIR" ]; do sleep 1; done
 mkdir -p "$RUN_DIR"
 exec > >(tee -a "$RUN_DIR/run.log") 2>&1
 
@@ -160,10 +160,9 @@ guard_scan() {
   if [ "$fix" = fix ]; then changed=$fix_paths
   else changed=$( { git -c core.quotePath=false diff --no-renames --name-only "$item_start"; git -c core.quotePath=false ls-files --others --exclude-standard; } | sort -u); fi
   # Pathspec lists are newline-separated when any path has a space, else space-separated.
-  # shellcheck disable=SC2206
-  if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else p_all=($PROTECT); fi; p_all+=(.factory/)
-  # shellcheck disable=SC2206
-  if [[ $PROTECT_EXISTING == *$'\n'* ]]; then mapfile -t p_old < <(printf '%s\n' "$PROTECT_EXISTING" | sed '/^$/d'); else p_old=($PROTECT_EXISTING); fi
+  # read -a, not an unquoted expansion: git must match a wildcard itself, or a deleted file drops out of the list.
+  if [[ $PROTECT == *$'\n'* ]]; then mapfile -t p_all < <(printf '%s\n' "$PROTECT" | sed '/^$/d'); else read -ra p_all <<<"$PROTECT"; fi; p_all+=(.factory/)
+  if [[ $PROTECT_EXISTING == *$'\n'* ]]; then mapfile -t p_old < <(printf '%s\n' "$PROTECT_EXISTING" | sed '/^$/d'); else read -ra p_old <<<"$PROTECT_EXISTING"; fi
   # One pathspec at a time: git rejects the whole call for one bad path (e.g. ".."), which would unguard the rest.
   prot=$( { for p in "${p_all[@]}"; do git -c core.quotePath=false diff --name-only "$item_start" -- "$p" 2>/dev/null; done
             for p in "${p_old[@]}"; do git -c core.quotePath=false diff --name-only --diff-filter=MDR "$item_start" -- "$p" 2>/dev/null; done; } | sort -u)
@@ -382,10 +381,16 @@ while :; do
       charge_judges
     fi
     echo "    review=$verdict"
-    mark x "done in $RUN, review $verdict"
-    # Checkpoint for a hard kill (no trap runs): dispatch puts the branch back at this commit.
+    # The commit is kept before the item is ticked, so no stop in between can leave a ticked item without its work.
+    # A stop signal waits for the bookkeeping; a hard kill (no trap runs) finds the checkpoint, and dispatch puts the
+    # branch back at this commit.
+    stop_asked=0; trap 'stop_asked=1' INT TERM HUP
     mkdir -p "$DATA/active"; echo "$BRANCH $(git rev-parse HEAD)" > "$DATA/active/$REPO"
+    in_item=0
+    mark x "done in $RUN, review $verdict"
     record_item done
+    trap 'stop_agent; finish INTERRUPTED' INT TERM HUP
+    [ "$stop_asked" = 0 ] || { done_items=$((done_items + 1)); finish INTERRUPTED; }
     done_items=$((done_items + 1)) cur_id=""
     [ "$done_items" -ge "$MAX_ITEMS" ] && finish ITEM_CAP
   else

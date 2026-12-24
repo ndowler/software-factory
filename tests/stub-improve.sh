@@ -19,6 +19,7 @@ case $prompt in
     id=$(sed -n 's/^## Item \([0-9a-f]*\).*/\1/p' <<<"$prompt" | head -n1)
     mkdir -p ".loop/artifacts/$id"; echo ok > ".loop/artifacts/$id/proof.txt"
     echo x >> "$STUB_DIR/impl"
+    [ "$mode" = hangfix ] && { echo $$ > "$STUB_DIR/fixer.pid"; sleep 60; exit 1; }
     # "second" solves the defect only after the first run used up its four attempts.
     if [ -f runner/BUG ] && [ "$mode" != fails ] && { [ "$mode" != second ] || [ "$(wc -l < "$STUB_DIR/impl")" -gt 4 ]; }; then git rm -q runner/BUG; else echo "$RANDOM" > runner/try; git add -A; fi
     git commit -qm "$id change"; say ;;

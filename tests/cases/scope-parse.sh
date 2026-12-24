@@ -28,3 +28,13 @@ forbids 'src/. Do not `src/db/`'             src/db/a.sql
 forbids 'src/. Do not touch notes.md'        notes.md
 allows  'src/'                               notes.md
 allows  'docs/dont.md, src/do/not/a.ts'      src/do/not/a.ts
+allows  'src/f1.txt. Do not touch any other files in src/.'  src/f1.txt
+forbids 'src/f1.txt. Do not touch any other files in src/.'  src/f2.txt
+allows  'src/db/new.sql, src/. Do not touch src/db/.'         src/db/new.sql
+forbids 'src/db/new.sql, src/. Do not touch src/db/.'         src/db/a.sql
+forbids 'src/, Makefile. Do not touch Makefile.'              Makefile
+forbids 'src/a.sql, src/. Do not touch src/*.sql'             src/a.sql
+forbids 'src/. Do not touch src/**/*.sql'                     src/a.sql
+forbids 'src/. Do not touch src/**/*.sql'                     src/x/a.sql
+allows  '**/*.ts'                                             a.ts
+allows  'src/**/*.ts'                                         src/x/y/a.ts

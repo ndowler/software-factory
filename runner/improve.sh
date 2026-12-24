@@ -19,7 +19,7 @@ usd=${IMPROVE_USD:-25} rounds=${IMPROVE_ROUNDS:-8} need=${IMPROVE_DRY:-2}
 [ -z "$(git -C "$FACTORY" status --porcelain)" ] || die "the factory repo has uncommitted changes"
 mkdir -p "$DATA/locks"; REPO=improve; lock_app || die "another improve run is going"
 
-id=$(date +%Y%m%d-%H%M%S)-$$ branch="" spent=0 dry=0 round=0 hunting=0
+id=$(date +%Y%m%d-%H%M%S)-$$ branch="" spent=0 dry=0 round=0 hunting=0 run_pid="" run_usd=0 fixing=""
 branch=improve/$id dir=$DATA/improve/$id; ws=$dir/factory inner=$dir/data known=$dir/findings.jsonl
 mkdir -p "$inner"; : > "$known"
 exec > >(tee -a "$dir/improve.log") 2>&1
@@ -46,6 +46,7 @@ MAX_ITERS=8
 MAX_ITEMS=3
 MAX_USD_RUN=\$IMPROVE_LEFT
 DAILY_USD_CAP=999999
+PUSH=0
 AGENT_TIMEOUT=45m
 VERIFY_TIMEOUT=20m
 EOF
@@ -66,13 +67,26 @@ queue_blocked() {
   sed -n 's/^- \[!\] //p' "$inner/queue/self.md" 2>/dev/null | tr -d '\r' | sort -u |
     grep -cvxFf <(echo "- no such title"; jq -r .title "$known" | tr -d '\r') || true
 }
-# An agent killed before it reported a cost is charged its whole share, so the cap cannot fail open.
-charge_finders() { local f c; for f in "$rd"/*/*.out; do [ -f "$f" ] || continue; c=$(jq -r '.total_cost_usd // empty' "$f" 2>/dev/null); charge "${c:-$share}"; done; hunting=0; }
+# agent_cost <file>: what the agent behind <file>.out cost. Without a reported cost: nothing if the CLI never started
+# (exit 2, 126, 127), else the whole budget it was given (<file>.usd), so the cap cannot fail open.
+agent_cost() {
+  local c; c=$(jq -r '.total_cost_usd // empty' "$1.out" 2>/dev/null)
+  if [ -z "$c" ]; then case $(cat "$1.rc" 2>/dev/null) in 0|2|126|127) c=0 ;; *) c=$(cat "$1.usd") ;; esac; fi
+  echo "$c"
+}
+charge_finders() { local f; for f in "$rd"/*/*.usd; do [ -f "$f" ] && charge "$(agent_cost "${f%.usd}")"; done; hunting=0; }
+# Charges what the inner factory logged since the last call.
+charge_runs() {
+  local all; all=$(jq -s 'map(select(.kind == "run") | .cost_usd) | add // 0' "$inner/runs.jsonl" 2>/dev/null)
+  charge "$(awk -v a="${all:-0}" -v b="$run_usd" 'BEGIN { print a - b }')"; run_usd=${all:-0}
+}
 
 finish() {
-  trap - INT TERM
-  # The finders of a round cut short are stopped and paid for.
+  trap '' INT TERM HUP
+  # Agents cut short are stopped and paid for, and a half-done fix leaves nothing behind, its failing test included.
   if [ "$hunting" = 1 ]; then kill $(jobs -p) 2>/dev/null; wait $(jobs -p) 2>/dev/null; charge_finders; fi
+  if [ -n "$run_pid" ]; then kill "$run_pid" 2>/dev/null; wait "$run_pid" 2>/dev/null; charge_runs; fi
+  [ -z "$fixing" ] || { git -C "$ws" checkout -qf "$branch"; git -C "$ws" reset -q --hard "$fixing"; }
   local stop=$1 n; n=$(git -C "$ws" rev-list --count "$base..$branch")
   { printf '# Improve run %s\n\nStopped: %s after %s rounds, $%s spent. ' "$id" "$stop" "$round" "$spent"
     printf 'Fixed %s, still open %s, thrown out %s.\n\n| Round | Lens | Finding | Status | Why |\n|---|---|---|---|---|\n' \
@@ -92,7 +106,7 @@ finish() {
   fi
   case $stop in BAR_MET) exit 0 ;; *) exit 1 ;; esac
 }
-trap 'finish INTERRUPTED' INT TERM
+trap 'finish INTERRUPTED' INT TERM HUP
 
 evidence() {  # what went wrong in real runs over the last week, for the evidence lens
   local since; since=$(date -d '7 days ago' +%F)
@@ -113,16 +127,18 @@ fails() {  # fails <repo> <case>: the test runs to its end, twice, and reports a
 }
 
 hunt() {  # hunt <lens> <lens text> <budget>: find, prove, admit. Leaves one <n>.json per finding, with a verdict.
-  local d=$dir/round-$round/$1 model effort budget f c n=0 out
+  local d=$dir/round-$round/$1 model effort budget f c n=0 out left
   # Agents run in the background, so a stop reaches the one in flight instead of leaving it to spend alone.
   trap 'kill $(jobs -p) 2>/dev/null; wait; exit 143' TERM
   { cat prompts/FIND.md; printf '\n## Already known\n\n'; cat "$rd/known"
     printf '\n## Your lens: %s\n\n%s\n' "$1" "$2"; } > "$d/prompt.md"
   read -r model effort budget <<<"$(role_route find)"
-  budget=$(awk -v a="$budget" -v b="$3" 'BEGIN { print (a < b ? a : b) }')
+  min() { awk -v a="$1" -v b="$2" 'BEGIN { print (a < b ? a : b) }'; }
+  budget=$(min "$budget" "$3"); echo "$budget" > "$d/find.usd"
   (cd "$d/wt" && ALLOW_TOOLS="Read;Grep;Glob;Write;Edit;Bash(bash tests/test.sh *)" SCHEMA_FILE=$ws/schemas/find.json \
     AGENT_TIMEOUT=25m exec "$ws/runner/agent.sh" impl "$model" "$effort" "$budget" "$d/prompt.md") > "$d/find.out" 2> "$d/find.err" &
-  wait $!
+  wait $!; echo $? > "$d/find.rc"
+  left=$(awk -v a="$3" -v b="$(agent_cost "$d/find")" 'BEGIN { print a - b }')
   jq -e '.structured_output.findings' "$d/find.out" > /dev/null 2>&1 || { echo "    $1: finder gave no answer"; return; }
   # Real hunts take 19 to 40 turns. "Nothing found" after a glance is not an answer.
   jq -e '(.structured_output.findings | length) > 0 or .num_turns >= 10' "$d/find.out" > /dev/null || { echo "    $1: finder barely looked"; return; }
@@ -138,8 +154,13 @@ hunt() {  # hunt <lens> <lens text> <budget>: find, prove, admit. Leaves one <n>
     fails "$d/wt" "$c" || { jq -c '. + {verdict: "rejected", reason: "its test does not fail"}' <<<"$f" > "$d/$n.json"; continue; }
     { cat prompts/ADMIT.md; printf '\n## Report\n\n'; jq . <<<"$f"; printf '\n## tests/cases/%s.sh\n\n' "$c"; cat "$d/$n.test"; } > "$d/$n.admit.md"
     read -r model effort budget <<<"$(role_route admit)"
+    # Admitting is paid from the lens's own share, so a round cannot outspend the cap.
+    budget=$(min "$budget" "$left")
+    ge 0 "$budget" && { rm -f "$d/answered"; echo "    $1: no money left to judge a finding"; return; }
+    echo "$budget" > "$d/$n.admit.usd"
     (cd "$d/wt" && SCHEMA_FILE=$ws/schemas/judge.json exec "$ws/runner/agent.sh" read "$model" "$effort" "$budget" "$d/$n.admit.md") > "$d/$n.admit.out" 2>> "$d/find.err" &
-    wait $!
+    wait $!; echo $? > "$d/$n.admit.rc"
+    left=$(awk -v a="$left" -v b="$(agent_cost "$d/$n.admit")" 'BEGIN { print a - b }')
     out=$(cat "$d/$n.admit.out")
     # No usable verdict is not a clean lens: leave "answered" off so the round cannot count as dry.
     jq -e '.structured_output.flag | type == "boolean"' <<<"$out" > /dev/null 2>&1 || rm -f "$d/answered"
@@ -151,8 +172,10 @@ hunt() {  # hunt <lens> <lens text> <budget>: find, prove, admit. Leaves one <n>
 work() {  # work [case]: one factory run on the open queue, kept if the case (default: the whole suite) then passes
   local before br rc=1; before=$(git rev-parse HEAD)
   export FACTORY_DATA=$inner; IMPROVE_LEFT=$(left); export IMPROVE_LEFT
-  "$ws/runner/run.sh" self 2>&1 | sed 's/^/      /'
-  charge "$(jq -s 'map(select(.kind == "run")) | last | .cost_usd // 0' "$inner/runs.jsonl")"
+  # Background + wait, so a stop is passed on at once instead of after the run.
+  "$ws/runner/run.sh" self > >(sed 's/^/      /') 2>&1 &
+  run_pid=$!; wait "$run_pid"; run_pid=""
+  charge_runs
   export FACTORY_DATA=$DATA
   br=$(cat "$inner/pending/self" 2>/dev/null); rm -f "$inner/pending/self"
   if [ -n "$br" ] && git merge -q --ff-only "$br" && { [ -z "${1:-}" ] || ! fails "$ws" "$1"; } && bash tests/test.sh ${1:+"$1"} > /dev/null 2>&1; then rc=0
@@ -166,11 +189,12 @@ fix() {  # fix <finding.json>: commit the failing test, let the factory make it 
   local f c before item qid
   f=$(cat "$1"); c=$(jq -r .case <<<"$f"); before=$(git rev-parse HEAD)
   [ ! -f "tests/cases/$c.sh" ] || c=$c-$round
-  cp "${1%.json}.test" "tests/cases/$c.sh"; git add tests/cases && git commit -qm "test: $(jq -r .title <<<"$f")" || return
+  note "$1" open "the loop was stopped while it was being fixed"; fixing=$before
+  cp "${1%.json}.test" "tests/cases/$c.sh"; git add tests/cases && git commit -qm "test: $(jq -r .title <<<"$f")" || { fixing=""; return; }
   if ! fails "$ws" "$c"; then
     if bash tests/test.sh "$c" > /dev/null 2>&1; then note "$1" fixed "an earlier fix covers it; the test stays"
     else git reset -q --hard "$before"; note "$1" rejected "its test is flaky"; fi
-    return
+    fixing=""; return
   fi
   item=$(jq -c --arg c "$c" '{title, type: "bug", scope: "\(.scope), tests/cases/", context: "\(.cause) Promise: \(.promise) Harm: \(.harm)",
     done_when: "bash tests/test.sh \($c) passes; bash tests/test.sh exits 0", proof: "the output of bash tests/test.sh \($c)",
@@ -182,6 +206,7 @@ fix() {  # fix <finding.json>: commit the failing test, let the factory make it 
     # Its test is gone until the next try, so no other item may pick this one up.
     FACTORY_DATA=$inner bash -c '. runner/lib.sh; load_repo self; l=$(line_of "$1"); [ -z "$l" ] || set_state "$l" "!" "not fixed, tried again next round"' _ "$qid"
   fi
+  fixing=""
   unpause
 }
 
