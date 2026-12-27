@@ -26,6 +26,7 @@ One line of reasoning each. From the plan unless marked "build".
 - **Flags confirmed on CLI 2.1.296 (Nov 15).** Build: one Haiku call with `--permission-mode dontAsk --permission-prompts none --json-schema --append-system-prompt-file --max-budget-usd` returned `structured_output`, $0.005.
 - **Prompt lists the exact allowed commands; the script saves the verifier log as proof.** Build: live probe 1 (Nov 15) ran `cd ...; bash scripts/verify.sh > file` on its first call, was denied, and the run stopped `PERMISSION_DENIED` ($0.20). Probe 3 passed end to end: $0.11 implement, $0.36 review.
 - **Setup failure is `SETUP_ERROR`, not `GIT_ERROR`.** Build: probe 2 hit an `npm ci` EPERM caused by an orphaned `astro preview`; personalwebsite `scripts/proof.sh` now runs node directly and refuses a port that is already serving.
+- **A SETUP failure on a tree the attempt changed escalates; one on an unchanged tree is infrastructure and stops `SETUP_ERROR`.** Review of 845c81f2: compare `HEAD^{tree}` with the tree of the last passing SETUP.
 
 ## Nov 16, 2026: plug-in apps, worktrees, per-app locks
 
@@ -36,3 +37,17 @@ One line of reasoning each. From the plan unless marked "build".
 - One lock per app (`mkdir`, since Git for Windows has no `flock`; a dead pid frees it). Dispatch serves apps in
   parallel; the old global `flock` in the crontab is gone. The daily cap still sums spend across all apps.
 
+## Dec 23, 2026: the improvement loop
+
+- **`improve.sh` fixes defects instead of proposing prompt changes.** A finding counts only with a test that fails on
+  today's code, so progress is a growing suite, not an opinion. Prompts, routing and judges stay with you: judging a
+  change to those needs the Phase 7 benchmark.
+- **The loop cannot touch what judges it.** `improve.sh`, the test harness, existing tests, prompts, routing and `repos/`
+  are protected paths, so a finding that needs one of them stays open for a person.
+- **A round counts as clean only if every lens really looked.** The first run declared itself clean when its last rounds
+  had cents per agent and each quit after two turns; a round that cannot afford half the find budget per lens is not run.
+- **Stopped by hand after 12 rounds.** New defects per round levelled off at five or six, so the bar was not met.
+- **Scope paths match whole path segments.** They used to be string prefixes, so `src/auth.ts` also allowed
+  `src/auth.tsx`. One parser in `runner/lib.sh` replaced a dozen patches to the old one.
+- **`factory init` allows `<pm> outdated` and `<pm> update`.** The factory queues a weekly dependency item that needs
+  them; without them that item paused every npm app. Apps set up earlier need the rules added to `ALLOW_TOOLS` by hand.

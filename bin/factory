@@ -57,7 +57,9 @@ detect() {
       # No checks at all: a clean build is the least a change must keep.
       [ -z "$d_verify" ] && has build && d_verify="$pm run build"
     fi
-    d_tools="Bash($pm test);Bash($pm run *)"
+    # The weekly dependency item (runner/weekly-items.sh) needs the last two.
+    s=update; [ "$pm" = yarn ] && s=upgrade
+    d_tools="Bash($pm test);Bash($pm run *);Bash($pm outdated);Bash($pm outdated *);Bash($pm $s);Bash($pm $s *)"
   elif [ -f uv.lock ]; then
     d_setup="uv sync" d_verify="uv run pytest -q" d_tools="Bash(uv run *)"
   elif [ -f pyproject.toml ] || [ -f setup.py ] || [ -f requirements.txt ]; then
@@ -73,8 +75,8 @@ detect() {
 }
 
 cmd_init() {
-  local root name cfg excl gh base setup="" verify="" tools="" protect=".factory/" tests_dir=tests/ s note=""
-  local d_setup d_verify d_tools
+  local root name cfg excl gh base setup="" verify="" tools="" protect=".factory/" tests_dir=tests/ s t sub_tests="" note=""
+  local d_setup d_verify d_tools NL=$'\n'  # PROTECT_EXISTING is newline-separated when a path has a space
   root=$(main_root "${1:-.}") || die "${1:-.} is not inside a git repo"
   name=$(printf '%s' "${2:-$(basename "$root")}" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '-')
   if [ -f "$DATA/apps/$name" ] && [ "$(cat "$DATA/apps/$name")" != "$root" ]; then
@@ -95,6 +97,7 @@ cmd_init() {
         verify="${verify:+$verify && }(cd $(q "$s") && $d_verify)"
         [ -n "$d_setup" ] && setup="${setup:+$setup && }(cd $(q "$s") && $d_setup)"
         tools="${tools:+$tools;}$d_tools"
+        for t in tests test __tests__ spec; do [ -d "$root/$s/$t" ] && sub_tests="${sub_tests:+$sub_tests$NL}$s/$t/"; done
       done
     fi
     if [ -z "$verify" ]; then
@@ -110,6 +113,16 @@ cmd_init() {
       tools="${tools:+$tools;}Bash(bash scripts/verify.sh);Bash(bash scripts/verify.sh *)"
     fi
     for s in tests/ test/ __tests__/ spec/; do [ -d "$s" ] && { tests_dir=$s; break; }; done
+    if [ -n "$sub_tests" ]; then
+      [ -d "$tests_dir" ] && tests_dir="$tests_dir$NL$sub_tests" || tests_dir=$sub_tests
+      tests_dir=$tests_dir$NL  # trailing newline marks the newline-separated form
+    fi
+    # Colocated tests (Go foo_test.go, JS foo.test.ts, nested __tests__/) live next to the code, not under tests/.
+    for s in '*_test.go' '*.test.*' '*.spec.*' '__tests__/**'; do
+      git ls-files ":(glob)**/$s" | grep -q . || continue
+      [[ $tests_dir == *$'\n' ]] || tests_dir=$tests_dir$NL
+      tests_dir="$tests_dir:(glob)**/$s$NL"
+    done
     base=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
     [ -n "$base" ] || base=$(git branch --show-current); base=${base:-main}
     gh=$(git remote get-url origin 2>/dev/null | sed -n 's#.*github\.com[:/]\([^/]*/[^/]*\)$#\1#p' | sed 's/\.git$//')
@@ -171,7 +184,7 @@ cmd_status() {
     q=$DATA/queue/$a.md
     if [ -d "$DATA/locks/$a" ] && pid=$(cat "$DATA/locks/$a/pid" 2>/dev/null) && kill -0 "$pid" 2>/dev/null; then st=running
     elif [ -f "$DATA/paused/$a" ]; then st="paused: $(cat "$DATA/paused/$a") (factory resume $a)"
-    elif [ -f "$DATA/pending/$a" ]; then st="review branch $(cat "$DATA/pending/$a")"
+    elif [ -f "$DATA/pending/$a" ]; then st="review branch $(paste -sd' ' "$DATA/pending/$a")"
     else st=idle; fi
     printf '%-20s %5s %5s %5s %5s  %s\n' "$a" \
       "$(cnt '^- \[ \] ' "$q")" "$(cnt '^- \[!\] ' "$q")" "$(cnt '^- \[x\] ' "$q")" "$(notes "$DATA/inbox/$a.md")" "$st"
@@ -186,7 +199,8 @@ cmd_note() {
   a=$(app "$a") || exit 2
   local text="$*"; [ -n "$text" ] || text=$(cat)
   [ -n "${text// }" ] || die "empty note"
-  mkdir -p "$DATA/inbox"; printf '%s\n\n' "$text" >> "$DATA/inbox/$a.md"
+  # One note = one paragraph: drop blank lines inside the text so intake and status see a single note.
+  mkdir -p "$DATA/inbox"; printf '%s\n\n' "$(printf '%s\n' "$text" | awk 'NF')" >> "$DATA/inbox/$a.md"
   echo "Noted for $a. Triage runs on the next dispatch (factory dispatch $a to do it now)."
 }
 
@@ -194,7 +208,7 @@ cmd_resume() {
   load_repo "$(app "${1:-}")" || exit 2
   if git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 && [ -n "$(git -C "$WT" status --porcelain)" ]; then
     local p; p=$DATA/runs/resume-$(date +%Y%m%d-%H%M%S)-$REPO.patch
-    git -C "$WT" add -A && git -C "$WT" diff --cached > "$p" && git -C "$WT" reset -q --hard && git -C "$WT" clean -fdq
+    git -C "$WT" add -A && git -C "$WT" diff --cached --binary > "$p" && git -C "$WT" reset -q --hard && git -C "$WT" clean -fdq
     echo "Saved the worktree's leftover changes to $p and reset it"
   fi
   rm -f "$DATA/paused/$REPO"; echo "$REPO resumed"
@@ -220,13 +234,39 @@ cmd_watch() {
   done
 }
 
+# edit_queue <file>: edits a copy, then saves it over the live queue plus whatever intake appended meanwhile.
+edit_queue() {
+  local f=$1 snap work size rc=0
+  snap=$(mktemp); work=$(mktemp); cp "$f" "$snap"; cp "$f" "$work"
+  ${VISUAL:-$EDITOR} "$work" || rc=$?
+  if cmp -s "$snap" "$work"; then
+    # Kept, because an editor that returns at once (code without --wait) is still showing this copy.
+    echo "Nothing changed. If your editor is still open, close it and set EDITOR to wait, e.g. EDITOR='code --wait'." >&2
+    rm -f "$snap"; return $rc
+  fi
+  size=$(wc -c < "$snap")
+  if cmp -s -n "$size" "$snap" "$f"; then
+    tail -c +$((size + 1)) "$f" > "$snap"
+    if [ -s "$snap" ]; then
+      [ -s "$work" ] && [ -n "$(tail -c1 "$work")" ] && echo >> "$work"
+      cat "$snap" >> "$work"
+    fi
+    cat "$work" > "$f"
+  else
+    echo "The queue changed in place while you edited it; your edit is saved at $work, merge it into $f by hand." >&2
+    rm -f "$snap"; return 1
+  fi
+  rm -f "$snap" "$work"
+  return $rc
+}
+
 cmd=${1:-help}; shift || true
 case $cmd in
   init)          cmd_init "$@" ;;
   status|ls)     cmd_status ;;
   note|add)      cmd_note "$@" ;;
   queue)         f=$DATA/queue/$(app "${1:-}").md || exit 2; mkdir -p "$DATA/queue"; touch "$f"
-                 if [ -n "${VISUAL:-${EDITOR:-}}" ]; then exec ${VISUAL:-$EDITOR} "$f"; else echo "$f"; echo "Item format: $FACTORY/prompts/ITEM_TEMPLATE.md"; fi ;;
+                 if [ -n "${VISUAL:-${EDITOR:-}}" ]; then edit_queue "$f"; else echo "$f"; echo "Item format: $FACTORY/prompts/ITEM_TEMPLATE.md"; fi ;;
   run)           a=$(app "${1:-}") || exit 2; exec "$R/run.sh" "$a" ;;
   dispatch)      exec "$R/dispatch.sh" "$@" ;;
   watch)         cmd_watch "$@" ;;

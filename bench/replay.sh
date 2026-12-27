@@ -20,11 +20,15 @@ for t in "$here"/tasks/*/; do
       p=$(mktemp)
       { cat "$FACTORY/prompts/PROMPT.md"; printf '\nVerifier: %s\nProof driver: %s %s\n\n## Item %s\n\n' "$VERIFY" "${PROOF:-none}" "$task" "$task"; cat "$t/item.md"; } > "$p"
       [ -n "${SETUP:-}" ] && (cd "$wt" && bash -c "$SETUP") > /dev/null 2>&1
-      out=$(cd "$wt" && SYSTEM_FILE=$wt/CLAUDE.md "$FACTORY/runner/agent.sh" impl "$model" "$effort" "${BENCH_BUDGET:-5}" "$p") || true
+      out=$(cd "$wt" && SYSTEM_FILE=$wt/CLAUDE.md "$FACTORY/runner/agent.sh" impl "$model" "$effort" "${BENCH_BUDGET:-5}" "$p"); rc=$?
       pass=false
       (cd "$wt" && timeout "${VERIFY_TIMEOUT:-15m}" bash "$t/check.sh") > /dev/null 2>&1 && pass=true
+      cost=$(jq -r '.total_cost_usd | numbers' <<<"$out" 2>/dev/null)
+      if [ -z "$cost" ]; then
+        case $rc in 0|2|126|127) cost=0 ;; *) cost=${BENCH_BUDGET:-5} ;; esac
+      fi
       jq -cn --arg ts "$(date -Is)" --arg label "$label" --arg task "$task" --arg size "${SIZE:-medium}" --arg cfg "$cfg" \
-        --argjson pass "$pass" --argjson cost "$(jq -r '.total_cost_usd // 0' <<<"$out" 2>/dev/null || echo 0)" \
+        --argjson pass "$pass" --argjson cost "$cost" \
         '{ts: $ts, label: $label, task: $task, size: $size, config: $cfg, pass: $pass, cost_usd: $cost}' | tee -a "$DATA/bench.jsonl"
       git -C "$REPO_DIR" worktree remove --force "$wt"; rm -f "$p"
     done )

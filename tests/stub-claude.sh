@@ -16,6 +16,7 @@ case $scenario in
   stillbroken) echo "$n" > "src/f$n.txt"; proof; commit; ok ;;
   nocommit)    ok ;;
   noproof)     echo "$n" > "src/f$n.txt"; commit; ok ;;
+  proofonly)   proof; ok ;;
   uncommitted) echo "$n" > "src/f$n.txt"; proof; ok ;;
   deny)        printf '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.1,"permission_denials":[{"tool_name":"Bash"}]}\n' ;;
   error)       printf '{"type":"result","subtype":"error_during_execution","is_error":true,"total_cost_usd":0.1}\n'; exit 1 ;;
