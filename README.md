@@ -1,10 +1,24 @@
-# factory
+# Software Factory
 
 A bash loop around `claude -p` that works through a queue of small coding tasks, one fresh agent per task. A script,
 not the agent, decides what counts as done: it reruns your repo's own checks, rejects changes to protected files or
 outside the task's stated scope, and requires saved proof. A second, read-only agent then reviews the diff, and its
 findings join the queue as new tasks. Work lands on a branch for you to review,
 and every run is logged with its cost and a named stop reason.
+
+## Who decides when a task is done?
+
+```mermaid
+flowchart LR
+  Q[Approved task] --> A[Fresh agent]
+  A --> V{Script checks scope, tests and proof}
+  V -->|Pass| R[Read-only review]
+  V -->|Fail| S[Stop and record why]
+  R -->|Findings| Q2[New tasks]
+  R --> H[Human reviews branch]
+```
+
+[Follow the first live task](DECISIONS.md) · [Inspect the test harness](tests/test.sh) · [How a run decides](#how-a-run-decides)
 
 **What is proven.** The main runner paths are tested against a stub in place of the `claude` CLI. `DECISIONS.md` also
 records one live end-to-end item on Nov 15, 2026 ($0.11 to implement, $0.36 to review), after two live probes that
